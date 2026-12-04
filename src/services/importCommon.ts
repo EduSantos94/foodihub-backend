@@ -35,6 +35,12 @@ export interface ImportResult {
   batch_id?: string;
   /** When several rows become one record (an order or a purchase): how many records were created */
   records?: number;
+  /** Imports that also update what was imported before (aiqfome orders): rows that changed an existing record */
+  updated?: number;
+  /** ...and rows identical to what is stored (they are also counted in `duplicates`) */
+  unchanged?: number;
+  /** Totals of the file, for imports that report them (aiqfome orders) */
+  summary?: Record<string, unknown>;
 }
 
 export interface PreparedRow<P> {

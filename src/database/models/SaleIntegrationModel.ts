@@ -43,6 +43,29 @@ export class SaleIntegrationModel {
   @Column('timestamp', { nullable: true })
   last_sync?: Date;
 
+  // Marketplace money (NULL for sales that did not come from a marketplace). NUMERIC arrives as text: use Number().
+  @Column('decimal', { precision: 12, scale: 2, nullable: true })
+  customer_paid?: number | null;
+
+  @Column('decimal', { precision: 12, scale: 2, nullable: true })
+  service_fee?: number | null;
+
+  @Column('decimal', { precision: 12, scale: 2, nullable: true })
+  platform_discount?: number | null;
+
+  @Column('decimal', { precision: 5, scale: 2, nullable: true })
+  platform_fee_rate?: number | null;
+
+  @Column('decimal', { precision: 12, scale: 2, nullable: true })
+  platform_fee?: number | null;
+
+  // Can be negative: a cancelled order that the platform still charged
+  @Column('decimal', { precision: 12, scale: 2, nullable: true })
+  net_amount?: number | null;
+
+  @Column('boolean', { nullable: true })
+  paid_online?: boolean | null;
+
   @ManyToOne('SaleModel', 'integrations', { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'sale_id' })
   sale?: any;

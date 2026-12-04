@@ -455,7 +455,7 @@ export interface PurchaseResponse {
 
 // ==================== Sale ====================
 export type SaleStatus = 'pending' | 'preparing' | 'ready' | 'delivered' | 'cancelled';
-export type SalePaymentMethod = 'cash' | 'credit_card' | 'debit_card' | 'pix' | 'bank_transfer';
+export type SalePaymentMethod = 'cash' | 'credit_card' | 'debit_card' | 'pix' | 'bank_transfer' | 'other';
 export type SalePaymentStatus = 'pending' | 'paid' | 'cancelled';
 export type DeliveryType = 'takeout' | 'delivery' | 'dine_in';
 export type SaleOrigin = 'ifood' | 'aiqfome' | 'manual' | 'app' | 'web';
@@ -519,6 +519,14 @@ export interface SaleIntegrationResponse {
   origin_data?: Record<string, unknown>;
   sync_status: SyncStatus;
   last_sync?: Date;
+  /** Marketplace money; null for sales that did not come from a marketplace */
+  customer_paid: number | null;
+  service_fee: number | null;
+  platform_discount: number | null;
+  platform_fee_rate: number | null;
+  platform_fee: number | null;
+  net_amount: number | null;
+  paid_online: boolean | null;
 }
 
 export interface SaleResponse {
@@ -532,6 +540,7 @@ export interface SaleResponse {
   subtotal: number;
   discount: number;
   tax: number;
+  delivery_fee: number;
   total_amount: number;
   status: SaleStatus;
   payment_method: SalePaymentMethod;

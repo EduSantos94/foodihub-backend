@@ -32,7 +32,17 @@ router.post(
   )
 );
 
-// DELETE /api/sales/import-history/:batchId - undo one import (admin/manager only)
+// POST /api/sales/import-aiqfome - import the aiqfome "relatório de pedidos" (needs an active aiqfome integration).
+// New orders are created, orders imported before are updated; no stock, no webhooks. Admin/manager only.
+router.post(
+  '/import-aiqfome',
+  authorizeRole('admin', 'manager'),
+  express.json({ limit: '5mb' }),
+  importHandler((storeId, body) => service.importAiqfomeOrders(storeId, body.rows, { dry_run: body.dry_run === true }))
+);
+
+// DELETE /api/sales/import-history/:batchId - undo one import (admin/manager only).
+// Also undoes an aiqfome import: it removes the orders that batch CREATED (updates are not reverted).
 router.delete('/import-history/:batchId', authorizeRole('admin', 'manager'), async (req, res) => {
   try {
     const data = await service.undoSaleHistory((req as any).user.store_id, req.params.batchId);

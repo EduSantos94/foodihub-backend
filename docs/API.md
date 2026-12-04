@@ -283,6 +283,64 @@ Authorization: Bearer <token>
 
 ---
 
+## 🛵 Importação de pedidos do aiqfome
+
+### Importar o relatório de pedidos
+
+```http
+POST /api/sales/import-aiqfome
+Authorization: Bearer <token>          (admin ou manager)
+Content-Type: application/json         (até 5 MB, até 5000 linhas)
+
+{
+  "dry_run": true,
+  "rows": [
+    {
+      "row": 2,
+      "order_number": "144052899", "date": "02/12/2026 13:25", "status": "lido",
+      "service_type": "delivery", "payment_method": "Pix", "online_payment": "Sim", "customer": "Raíssa",
+      "subtotal": "21,00", "delivery_fee": "6,00", "service_fee": "1,00", "platform_discount": "0,00",
+      "customer_paid": "28,00", "fee_base": "27,00", "platform_fee_rate": "14,99", "platform_fee": "4,05", "net_amount": "22,95"
+    }
+  ]
+}
+```
+
+Cada linha é uma linha do CSV do aiqfome, com as colunas mapeadas para: `order_number` (Pedido), `date` (Data), `city`, `store_label` (Loja), `customer` (Usuário), `channel`, `service_type` (Atendimento), `platform_origin` (Origem), `online_payment` (É pagamento online?), `payment_method`, `status`, `status_updated_at`, `out_for_delivery_at`, `delivered_at`, `member` (É membro d+?), `coupon_code`, `subtotal`, `delivery_fee`, `service_fee` (Taxa de conveniência), `platform_discount` (Valor do Cupom (Aiqfome)), `customer_paid`, `fee_base` (Base de Cálculo), `platform_fee_rate`, `platform_fee`, `net_amount`. Obrigatórios: número, data, status, subtotal, entrega, base, comissão (R$) e líquido.
+
+Precisa de uma integração `aiqfome` ativa (senão **404** `Active aiqfome integration not found`). `dry_run: true` só confere (200); a importação real responde 201:
+
+```json
+{
+  "success": true,
+  "data": {
+    "dry_run": false, "total": 254, "created": 250, "updated": 1, "unchanged": 3, "duplicates": 3,
+    "errors": 0, "with_warnings": 1, "batch_id": "uuid", "records": 250,
+    "problems": [{ "row": 40, "status": "warning", "warnings": ["status_changed:lido->cancelado"] }],
+    "problems_truncated": false,
+    "summary": { "orders": 254, "cancelled": 2, "from": "...", "to": "...", "gross": 0, "customer_paid": 0, "platform_fee": 0, "net": 0 }
+  }
+}
+```
+
+- Pedido novo é criado; pedido já importado que mudou é **atualizado**; pedido igual conta em `unchanged` (e em `duplicates`, com `reason: "unchanged"`). Pedido repetido no mesmo arquivo: `reason: "repeated_in_file"`. Número que já pertence a uma venda lançada no FoodiHub (não importada): `reason: "exists_not_imported"`, a venda não é tocada. Pedido desfeito durante a importação: `reason: "removed_meanwhile"`.
+- Pedidos importados do arquivo não aceitam `PUT /api/sales/:id` nem `POST /api/sales/:id/cancel` (400): só uma nova importação os altera.
+- `POST /api/sales` com `integration.external_id` já usado na mesma integração responde 400 `external_id already used for this integration`.
+- Erros por linha: `order_number_missing`, `order_number_invalid`, `date_missing`, `date_invalid`, `status_missing`, `amount_missing`, `amount_invalid`, `amount_negative`, `amount_too_large`.
+- Avisos: `status_unknown`, `service_type_unknown`, `payment_method_missing`, `date_without_time`, `base_mismatch`, `net_mismatch`, `paid_mismatch`, `amount_invalid` (valor opcional ignorado), `several_stores`, `truncated`, `status_changed:<antes>-><depois>`.
+- Não cria itens, não mexe no estoque, não cria clientes e não dispara webhooks. Regras completas em `docs/FOODIHUB_CONTEXT.md`.
+
+### Desfazer uma importação
+
+```http
+DELETE /api/sales/import-history/:batchId
+Authorization: Bearer <token>          (admin ou manager)
+```
+
+Remove os pedidos **criados** pelo lote (`batch_id`). Pedidos atualizados por ele não voltam ao estado anterior.
+
+---
+
 ## ℹ️ Info Endpoints
 
 ### Health Check

@@ -43,6 +43,12 @@ export class IntegrationQueries {
     return this.findIntegrationById(id, storeId);
   }
 
+  /** Whether any sale came through this integration (imported orders keep it from being deleted). */
+  async hasSales(integrationId: string): Promise<boolean> {
+    const rows = await this.integrationRepository.query('SELECT 1 FROM sale_integrations WHERE integration_id = $1 LIMIT 1', [integrationId]);
+    return rows.length > 0;
+  }
+
   async deleteIntegration(id: string, storeId: string): Promise<boolean> {
     const result = await this.integrationRepository.delete({ id, store_id: storeId });
     return (result.affected || 0) > 0;

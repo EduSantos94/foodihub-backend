@@ -48,6 +48,7 @@ describe('IntegrationService', () => {
       findAllByStore: vi.fn(),
       updateIntegration: vi.fn(),
       deleteIntegration: vi.fn(),
+      hasSales: vi.fn().mockResolvedValue(false),
       createWebhook: vi.fn(),
       findWebhookById: vi.fn(),
       findWebhooksByIntegration: vi.fn(),
@@ -140,6 +141,13 @@ describe('IntegrationService', () => {
       mockQueries.findIntegrationById.mockResolvedValue(integration);
       await service.deleteIntegration(integrationId, storeId);
       expect(mockQueries.deleteIntegration).toHaveBeenCalledWith(integrationId, storeId);
+    });
+
+    it('should refuse to delete an integration that has imported orders', async () => {
+      mockQueries.findIntegrationById.mockResolvedValue(integration);
+      mockQueries.hasSales.mockResolvedValue(true);
+      await expect(service.deleteIntegration(integrationId, storeId)).rejects.toThrow('deactivate it instead');
+      expect(mockQueries.deleteIntegration).not.toHaveBeenCalled();
     });
 
     it('should throw on delete if not found', async () => {

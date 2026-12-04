@@ -124,6 +124,8 @@ export class IntegrationService {
     const q = await this.ensureQueries();
     const existing = await q.findIntegrationById(id, storeId);
     if (!existing) throw new Error('Integration not found');
+    // Imported orders point to the integration (sale_integrations, ON DELETE RESTRICT): they must stay
+    if (await q.hasSales(id)) throw new Error('Integration has imported orders; deactivate it instead of deleting');
     await q.deleteIntegration(id, storeId);
   }
 

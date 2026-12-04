@@ -1,3 +1,4 @@
+import { IMPORT_PATH } from '../../utils/importPath.js';
 import { describe, it, expect } from 'vitest';
 import storeRoutes from '../store.routes.js';
 import adminStoreRoutes from '../admin.store.routes.js';
@@ -113,5 +114,18 @@ describe('route guards', () => {
     expect(imp.length).toBe(3); // role check + bigger json parser + handler
     expect(imp[1]).toBe('jsonParser');
     expect(routeInfo(router, 'delete', '/import-history/:batchId').length).toBe(2); // role check + handler
+  });
+
+  it('sales: the aiqfome orders import is admin/manager only and reads its own body after login', () => {
+    const chain = routeInfo(saleRoutes, 'post', '/import-aiqfome');
+    expect(chain.length).toBe(3); // role check + bigger json parser + handler
+    expect(chain[1]).toBe('jsonParser');
+  });
+
+  it('server: only the import routes skip the global 100kb body parser', () => {
+    for (const p of ['/api/customers/import', '/api/sales/import-history', '/api/sales/import-aiqfome']) expect(IMPORT_PATH.test(p)).toBe(true);
+    for (const p of ['/api/sales', '/api/sales/import-aiqfome/x', '/api/sales/123', '/auth/login', '/api/sales/import-Aiqfome']) {
+      expect(IMPORT_PATH.test(p)).toBe(false);
+    }
   });
 });

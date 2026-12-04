@@ -17,6 +17,7 @@ import { purchaseRoutes } from './routes/purchase.routes.js';
 import { saleRoutes } from './routes/sale.routes.js';
 import { integrationRoutes } from './routes/integration.routes.js';
 import { reportRoutes } from './routes/report.routes.js';
+import { IMPORT_PATH } from './utils/importPath.js';
 import { startWebhookWorker } from './services/WebhookWorker.js';
 
 dotenv.config();
@@ -33,7 +34,6 @@ if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PRO
 const corsOrigins = (process.env.CORS_ORIGIN ?? '').split(',').map((o) => o.trim()).filter(Boolean);
 app.use(cors(corsOrigins.length > 0 ? { origin: corsOrigins } : process.env.NODE_ENV === 'production' ? { origin: false } : undefined));
 // Spreadsheet import routes read their own (bigger) body after authentication, see e.g. customer.routes.ts
-const IMPORT_PATH = /^\/api\/[a-z-]+\/import(-history)?$/;
 const jsonBody = express.json();
 app.use((req, res, next) => (IMPORT_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true }));

@@ -19,7 +19,7 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 
 ---
 
-## 🗄️ Tabelas (migrations 001–020)
+## 🗄️ Tabelas (migrations 001–022)
 
 | Migration | Tabela | Observação |
 |-----------|--------|------------|
@@ -40,9 +40,11 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 | 017 | `sale_integrations` | Origem da venda (`ifood`, `aiqfome`, `manual`, `app`, `web`), `UNIQUE (sale_id)` |
 | 019 | — | `users.is_platform_admin` (administrador do sistema; só alterável pelo banco/CLI) |
 | 020 | — | `customers.cpf` e `suppliers.cnpj` únicos **por loja** (índices parciais; antes eram únicos no sistema todo) |
+| 021 | — | `import_batch_id` em `sales`, `purchases`, `suppliers` e `products`: identifica o lote de uma importação por planilha, para desfazer |
+| 022 | — | Pedidos do aiqfome: `sales.delivery_fee` (entra no total), forma de pagamento `other`, colunas de dinheiro da plataforma em `sale_integrations` (`customer_paid`, `service_fee`, `platform_discount`, `platform_fee_rate`, `platform_fee`, `net_amount`, `paid_online`) e `UNIQUE (integration_id, external_id)` |
 | 018 | views `vw_*` | Relatórios: `vw_sales_by_status`, `vw_top_products`, `vw_integration_status`, `vw_webhook_errors`, `vw_supplies_stock` |
 
-As migrations 001–020 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
+As migrations 001–022 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
 
 Padrões das migrations: ids `UUID`, status/tipos como `VARCHAR` + `CHECK` (sem `CREATE TYPE ENUM`), `IF NOT EXISTS` e constraints nomeadas.
 
@@ -93,7 +95,19 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 - **Concorrência:** os eventos são reservados com `FOR UPDATE SKIP LOCKED`, então mais de uma instância pode rodar o worker.
 - **Segurança:** `endpoint_url` só aceita http(s) e bloqueia hosts privados/locais (localhost, 10.x, 172.16–31.x, 192.168.x, 169.254.x, `.internal`, IPv6 local); em desenvolvimento, `WEBHOOK_ALLOW_PRIVATE=true` libera. Hostnames não são resolvidos (DNS rebinding não coberto).
 - **Horários:** colunas `timestamp` sem fuso; `next_retry` é sempre calculado pelo banco (`NOW()`), nunca pelo app, para não depender do fuso do servidor.
-- Ainda não há conectores iFood/aiQFome: a integração só guarda configuração e recebe/dispara webhooks.
+- Não há conectores de API iFood/aiQFome. O aiqfome entra por **arquivo** (abaixo).
+- Uma integração com pedidos importados não pode ser excluída (o FK de `sale_integrations` é `RESTRICT`): desative-a.
+
+### Importação de pedidos do aiqfome (arquivo)
+
+- A loja exporta o **"relatório de pedidos"** no painel do aiqfome e importa o CSV em Vendas → "Importar pedidos do aiqfome" (`POST /api/sales/import-aiqfome`, só `admin`/`manager`). Só funciona com uma integração `aiqfome` **ativa** (`active = true`).
+- O arquivo tem **uma linha por pedido e não traz os produtos**: o pedido vira uma venda **sem itens**, que **não mexe no estoque** e **não dispara webhooks**. Clientes não são criados (o arquivo só traz o primeiro nome); o nome fica em `sale_integrations.origin_data.customer_name`.
+- **Valores:** `subtotal` = Subtotal dos Produtos, `delivery_fee` = Valor de entrega, `total_amount` = **Base de Cálculo** (produtos + entrega: o que a loja vendeu). A taxa de conveniência e o cupom pago pelo aiqfome não são da loja e ficam só em `sale_integrations` (`service_fee`, `platform_discount`), junto com o total pago pelo cliente (`customer_paid`), a comissão (`platform_fee_rate`, `platform_fee`) e o líquido (`net_amount` = base − comissão).
+- **Status:** `lido`/`entregue` → venda `delivered` e paga (inclusive dinheiro na entrega); `cancelado` → `cancelled`. Status desconhecido entra como `pending`, com aviso. **Atendimento:** `delivery` → entrega, `balcony` → retirada. **Pagamento:** débito, crédito, Pix e dinheiro são reconhecidos; o resto (Nubank, "Pagamento Online") vira `other`, com o texto original guardado.
+- **Pedido cancelado continua sendo uma venda** (`cancelled`, total 0), porque o aiqfome ainda cobra a comissão: o líquido fica **negativo**. O faturamento (`total_amount`) soma só os não cancelados; **comissão e líquido somam todos**, inclusive os cancelados.
+- **Reimportar atualiza:** o pedido é identificado pelo número (`UNIQUE (integration_id, external_id)`). Pedido novo é criado; pedido que mudou no arquivo (ex.: foi cancelado depois) tem status e valores atualizados (data, lote e observações não mudam); pedido igual é contado como "sem mudança". O arquivo é a fonte da verdade desses pedidos: por isso eles **não podem ser alterados nem cancelados à mão** (`PUT`/`cancel` respondem 400). Uma venda lançada no FoodiHub com o mesmo número de pedido nunca é sobrescrita pelo arquivo (aparece como `exists_not_imported`). Importações da mesma loja rodam uma de cada vez (lock no banco).
+- **Desfazer:** `DELETE /api/sales/import-history/:batchId` remove os pedidos **criados** por aquela importação; atualizações não são revertidas.
+- A data do arquivo é horário de Brasília e é gravada em UTC (+3 h).
 
 ### Testes
 
@@ -160,5 +174,5 @@ Tabela genérica com `type` (shop, product, supplier, banner, category, promotio
 
 ## 🚀 Próximos Passos
 
-1. Conectores iFood/aiQFome (receber pedidos e sincronizar status via `sale_integrations.sync_status`): dependem da documentação oficial e de credenciais de homologação de cada plataforma.
+1. aiqfome: debitar estoque a partir de um arquivo com os itens dos pedidos (o relatório de pedidos não tem itens) e relatório de comissões por mês. Conector de API iFood/aiQFome só com app publicado e credenciais de cada plataforma.
 2. Rotação da `INTEGRATION_ENCRYPTION_KEY` (hoje só uma chave).

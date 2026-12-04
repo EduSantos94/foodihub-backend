@@ -9,7 +9,7 @@ import {
 } from 'typeorm';
 
 export type SaleStatus = 'pending' | 'preparing' | 'ready' | 'delivered' | 'cancelled';
-export type SalePaymentMethod = 'cash' | 'credit_card' | 'debit_card' | 'pix' | 'bank_transfer';
+export type SalePaymentMethod = 'cash' | 'credit_card' | 'debit_card' | 'pix' | 'bank_transfer' | 'other';
 export type SalePaymentStatus = 'pending' | 'paid' | 'cancelled';
 export type DeliveryType = 'takeout' | 'delivery' | 'dine_in';
 
@@ -48,6 +48,10 @@ export class SaleModel {
 
   @Column('decimal', { precision: 12, scale: 2, default: 0 })
   tax: number;
+
+  // Charged to the customer and part of total_amount
+  @Column('decimal', { precision: 12, scale: 2, default: 0 })
+  delivery_fee: number;
 
   @Column('decimal', { precision: 12, scale: 2 })
   total_amount: number;

@@ -75,7 +75,7 @@ Lists take `?page=&limit=` (default 1/10) and return `pagination: { page, limit,
 ## Migrations
 
 Plain, idempotent SQL in `src/database/migrations/NNN_description.sql`, applied in numeric order. Use the next free
-number (currently after `020`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
+number (currently after `021`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
 (**never** `CREATE TYPE … ENUM`), `IF NOT EXISTS`, named constraints, soft delete via `deleted_at` and/or `active`.
 When you add a table, also add its Model **and** register it in the entity lists of both `database/connection.ts` and `database/migrate.ts`.
 

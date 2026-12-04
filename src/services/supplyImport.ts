@@ -6,7 +6,7 @@ export interface SupplyImportRow {
   type?: string;
   unit_measure?: string;
   /** Opening stock */
-  amount?: string;
+  amount?: string | number;
   description?: string;
 }
 
@@ -70,7 +70,7 @@ export function prepareSupplyRow(raw: SupplyImportRow): PreparedRow<PreparedSupp
   let amount = 0;
   const amountText = text(raw.amount);
   if (amountText) {
-    const n = parseMoney(amountText);
+    const n = parseMoney(typeof raw.amount === 'number' ? raw.amount : amountText);
     if (n === null || n < 0) warn('amount_invalid');
     else amount = Math.round(n * 10000) / 10000;
   }

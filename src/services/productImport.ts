@@ -4,9 +4,9 @@ export interface ProductImportRow {
   row?: number;
   name?: string;
   description?: string;
-  price?: string;
+  price?: string | number;
   /** Opening stock */
-  amount?: string;
+  amount?: string | number;
   /** Category name; matched against the platform's categories */
   category?: string;
   active?: string;
@@ -39,7 +39,7 @@ export function prepareProductRow(raw: ProductImportRow, categories: Map<string,
   let price = 0;
   const priceText = text(raw.price);
   if (priceText) {
-    const n = parseMoney(priceText);
+    const n = parseMoney(typeof raw.price === 'number' ? raw.price : priceText);
     if (n === null || n < 0 || n > 99999999.99) warn('price_invalid');
     else price = Math.round(n * 100) / 100;
   }
@@ -47,7 +47,7 @@ export function prepareProductRow(raw: ProductImportRow, categories: Map<string,
   let amount = defaultAmount;
   const amountText = text(raw.amount);
   if (amountText) {
-    const n = parseMoney(amountText);
+    const n = parseMoney(typeof raw.amount === 'number' ? raw.amount : amountText);
     if (n === null || n < 0 || n > 2147483647) {
       warn('amount_invalid');
       amount = 0;

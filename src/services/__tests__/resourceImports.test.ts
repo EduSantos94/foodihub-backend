@@ -205,3 +205,21 @@ describe('import services', () => {
     expect(inserted).toHaveLength(0);
   });
 });
+
+describe('numbers that arrive as real numbers (spreadsheet cells)', () => {
+  it('keeps 3 decimal places of a supply amount instead of reading the dot as a thousands separator', () => {
+    const r = prepareSupplyRow({ name: 'Farinha', amount: 2.125 } as any);
+    expect(r.error).toBeUndefined();
+    expect(r.data!.amount).toBe(2.125);
+  });
+
+  it('keeps a product price sent as a number with 3 decimal places (rounded to cents)', () => {
+    const r = prepareProductRow({ name: 'Bolo', price: 1.234 } as any, new Map());
+    expect(r.data!.price).toBe(1.23);
+  });
+
+  it('still reads text the Brazilian way: "2,125" is two and a bit, "2.125" is two thousand', () => {
+    expect(prepareSupplyRow({ name: 'A', amount: '2,125' } as any).data!.amount).toBe(2.125);
+    expect(prepareSupplyRow({ name: 'B', amount: '2.125' } as any).data!.amount).toBe(2125);
+  });
+});

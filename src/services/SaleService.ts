@@ -160,6 +160,11 @@ export class SaleService {
       return this.cancelSale(id, storeId);
     }
 
+    // Delivered is final: going back (e.g. to pending) would open the way to a cancel that returns stock
+    if (existing.status === 'delivered' && data.status !== undefined && data.status !== 'delivered') {
+      throw new Error('Delivered sales cannot change status');
+    }
+
     const updateData: Partial<SaleModel> = { updated_at: new Date() };
     if (data.status !== undefined) updateData.status = data.status;
     if (data.delivery_address !== undefined) updateData.delivery_address = data.delivery_address;
@@ -183,10 +188,12 @@ export class SaleService {
     if (existing.status === 'cancelled') throw new Error('Sale is already cancelled');
     if (existing.status === 'delivered') throw new Error('Delivered sales cannot be cancelled');
 
+    // A sale imported as history never took anything from stock, so cancelling it gives nothing back
+    const imported = !!(existing as SaleModel & { import_batch_id?: string }).import_batch_id;
     await q.cancelSale(
       id,
       storeId,
-      (existing.items ?? []).map((i: SaleItemModel) => ({ product_id: i.product_id, quantity: Number(i.quantity) }))
+      imported ? [] : (existing.items ?? []).map((i: SaleItemModel) => ({ product_id: i.product_id, quantity: Number(i.quantity) }))
     );
 
     const updated = await q.findSaleById(id, storeId);

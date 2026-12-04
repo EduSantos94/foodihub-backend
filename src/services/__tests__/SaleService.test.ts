@@ -223,6 +223,21 @@ describe('SaleService', () => {
       expect(result.status).toBe('cancelled');
     });
 
+    it('should not move a delivered sale back to another status (it would allow a cancel that returns stock)', async () => {
+      mockQueries.findSaleById.mockResolvedValue({ ...savedSale, status: 'delivered' });
+      for (const status of ['pending', 'preparing', 'ready'] as const) {
+        await expect(service.updateSale(saleId, storeId, { status })).rejects.toThrow('Delivered sales cannot change status');
+      }
+      expect(mockQueries.updateSale).not.toHaveBeenCalled();
+    });
+
+    it('still lets a delivered sale be edited in other fields, or saved with the same status', async () => {
+      mockQueries.findSaleById.mockResolvedValue({ ...savedSale, status: 'delivered' });
+      mockQueries.updateSale.mockResolvedValue({ ...savedSale, status: 'delivered', payment_status: 'paid' });
+      await service.updateSale(saleId, storeId, { payment_status: 'paid', status: 'delivered' });
+      expect(mockQueries.updateSale).toHaveBeenCalled();
+    });
+
     it('should not change a cancelled sale', async () => {
       mockQueries.findSaleById.mockResolvedValue({ ...savedSale, status: 'cancelled' });
       await expect(service.updateSale(saleId, storeId, { notes: 'x' })).rejects.toThrow('Cancelled sales');
@@ -245,6 +260,15 @@ describe('SaleService', () => {
       expect(mockQueries.cancelSale).toHaveBeenCalledWith(saleId, storeId, [{ product_id: 'prod-1', quantity: 2 }]);
       expect(result.status).toBe('cancelled');
       expect(mockDispatcher.enqueue).toHaveBeenCalledWith(storeId, 'order.cancelled', expect.objectContaining({ id: saleId }));
+    });
+
+    it('should not give anything back to stock when the sale was imported as history', async () => {
+      const imported = { ...savedSale, status: 'pending', import_batch_id: '11111111-1111-1111-1111-111111111111' };
+      mockQueries.findSaleById.mockResolvedValueOnce(imported).mockResolvedValueOnce({ ...imported, status: 'cancelled' });
+
+      await service.cancelSale(saleId, storeId);
+
+      expect(mockQueries.cancelSale).toHaveBeenCalledWith(saleId, storeId, []);
     });
 
     it('should refuse to cancel twice', async () => {

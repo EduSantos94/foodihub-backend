@@ -23,8 +23,8 @@ names. Rules come from `CLAUDE.md` and `docs/FOODIHUB_CONTEXT.md` (sections "Est
 4. Another store's id answers 404, not 403.
 5. `PUT`/`PATCH` whitelist fields with `utils/pick.ts`. `store_id`, `is_platform_admin`, `password_hash`, and `role`/`active`
    outside the admin path never come from the body.
-6. Each route has `authenticateToken` (except `/auth/login`, `/auth/register`, `/health` and the aiqfome OAuth callback,
-   which stays mounted before `/api/integrations`) and the role guard the docs require. `src/routes/__tests__/access.routes.test.ts` covers it.
+6. Each route has `authenticateToken` (except the public `/auth/login`, `/auth/register`,
+   `/auth/config` and `/health`) and the role guard the docs require. `src/routes/__tests__/access.routes.test.ts` covers it.
 7. Secrets (integration keys, webhook token, OAuth tokens, password hashes) never reach a response or a log.
    Deactivating a user or store calls `invalidateAuthCache`.
 
@@ -35,10 +35,8 @@ names. Rules come from `CLAUDE.md` and `docs/FOODIHUB_CONTEXT.md` (sections "Est
 9. Sale + items + stock + `sale_integrations`, and purchase + items + supply stock, each run in one transaction.
 10. Reversals are exact and happen once: cancelling a sale returns the stock, and a cancelled or delivered sale cannot be
     cancelled. Deleting a purchase subtracts with a floor at 0. Editing a purchase does not touch stock.
-    Products with `track_stock = false` are not checked or decremented.
 11. `unit_price` and totals are computed on the server from the product, never taken from the body.
 12. NUMERIC values are converted with `Number()` before arithmetic or comparison.
-13. Schema changes keep `trg_products_sync` (migration 030) working. Outbox jobs push the current value, never a delta.
 
 If Docker's `db` is up you may run `npm test` or `npm run test:integration` to confirm a suspicion. Say whether you did.
 

@@ -23,8 +23,8 @@ Do not edit, commit, push or open a PR. This command only checks and reports. Th
 Run them and keep the real output (do not summarise a failure as a success):
 - `npm run build` (type check).
 - `npm test` (unit tests).
-- If the diff touches `src/database/migrations/`, the stock and sale services, the queues (`WebhookDispatcher`,
-  `SyncProcessor`, `sync_outbox`) or `src/__integration__/`, check whether Postgres is reachable
+- If the diff touches `src/database/migrations/`, the stock and sale services, the webhook queue
+  (`WebhookDispatcher`, `WebhookQueries`) or `src/__integration__/`, check whether Postgres is reachable
   (`docker compose ps db`). If it is, run `npm run test:integration`. If not, say that integration tests were not run
   and why they matter for this change.
 

@@ -18,7 +18,7 @@ Copy the shape of the Supplier slice; do not invent a new style:
 - New file `src/database/migrations/NNN_description.sql` with the next free number. Never edit an applied migration.
 - Idempotent: `IF NOT EXISTS`, `CREATE OR REPLACE`, `DROP TRIGGER IF EXISTS` before `CREATE TRIGGER`.
 - Header `-- Migration NNN: <title>` / `-- Description: <why>`. Add `COMMENT ON TABLE/COLUMN` for the table and every
-  non-obvious column, as in `024_create_sync_outbox_table.sql`.
+  non-obvious column, as in `015_create_integrations_tables.sql`.
 - `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`. Tenant tables get `store_id UUID NOT NULL`, an FK to `stores` and an index on `store_id`.
 - Statuses and types: `VARCHAR` + `CHECK (... IN (...))`, **never** `CREATE TYPE ... ENUM`. Mirror the values in TS.
 - Names: `fk_<table>_<ref>`, `chk_<table>_<rule>`, `uq_<table>_<cols>`, `idx_<table>_<cols>`. Per-store

@@ -4,7 +4,7 @@ REST API for a multi-tenant food-store SaaS. Node 24, Express 4, TypeORM 0.3 (no
 TypeScript (`strict: false`), ESM (`"type": "module"`). The frontend lives in the sibling repo `../frontend`.
 
 Business rules are in `docs/FOODIHUB_CONTEXT.md` (Portuguese). Read it before changing stock, sales, purchases,
-permissions or integrations. `docs/integrations/AIQFOME.md` covers the aiqfome API contract and its open questions.
+permissions or integrations.
 `docs/ARCHITECTURE.md` is **partly outdated** (it mentions a `config/` repo and an old folder layout).
 
 ## Workspace
@@ -61,10 +61,10 @@ Lists take `?page=&limit=` (default 1/10) and return `pagination: { page, limit,
 - **Roles:** `admin | manager | staff` per store, plus the global `is_platform_admin` flag, which is checked against the DB
   on every call. Categories are global and only platform admins edit them.
 - **Auth:** JWT lasts 24h, but `authenticateToken` checks that the user and store are still active (15 s cache).
-  Call `invalidateAuthCache(userId)` after deactivating a user or store.
+  After deactivating, call `invalidateAuthCache(userId)` for a user, or `invalidateAuthCache()` for a store (clears everyone).
 - **Stock is a single column** (`products.amount`, `supplies.amount`), with no movements table and `CHECK (amount >= 0)`.
   Decrement it atomically: `UPDATE … SET amount = amount - $1 WHERE … AND amount >= $1`. Zero rows means out of stock.
-  Products with `track_stock = false` are not decremented.
+  Every sale decrements, even made-to-order products (there is no "on demand" flag).
 - **Sales and purchases** write header, items and the stock change in **one transaction**. The price comes from the product,
   never the client. Sales are cancelled, never deleted, and cancelling returns the stock.
 - **NUMERIC columns come back as strings** from `pg`, so convert with `Number()` in services.
@@ -75,7 +75,7 @@ Lists take `?page=&limit=` (default 1/10) and return `pagination: { page, limit,
 ## Migrations
 
 Plain, idempotent SQL in `src/database/migrations/NNN_description.sql`, applied in numeric order. Use the next free
-number (currently after `030`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
+number (currently after `020`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
 (**never** `CREATE TYPE … ENUM`), `IF NOT EXISTS`, named constraints, soft delete via `deleted_at` and/or `active`.
 When you add a table, also add its Model **and** register it in the entity lists of both `database/connection.ts` and `database/migrate.ts`.
 
@@ -84,11 +84,8 @@ When you add a table, also add its Model **and** register it in the entity lists
 - **Outgoing webhooks:** `SaleService` enqueues `order.*` events in `webhook_events`. `WebhookWorker`/`WebhookDispatcher`
   deliver them with an HMAC signature, retry with backoff, claim jobs with `FOR UPDATE SKIP LOCKED`, and block SSRF
   targets (`WEBHOOK_ALLOW_PRIVATE=true` lifts the block in dev). The worker starts in `server.ts`.
-- **Platform sync (aiqfome):** migration `030` adds a trigger on `products` that enqueues `sync_outbox` jobs for mapped
-  products (`external_mappings`). `SyncProcessor` runs only jobs that have a registered handler.
-  `services/aiqfome/syncHandlers.ts` is **intentionally empty** until the aiqfome endpoints are verified, and
-  `startSyncWorker` is not yet called from `server.ts`. OAuth per store: `aiqfome/AiqfomeAuth.ts`, plus a public callback
-  route mounted **before** the authenticated `/api/integrations`.
+- **Integrations** (`/api/integrations`) only store configuration and send/receive webhooks: there are no iFood/aiqfome
+  connectors yet.
 - Redis is in compose but nothing in the code uses it yet. Rate limiting is in memory and per process.
 
 ## Tests
@@ -103,8 +100,7 @@ When you add a table, also add its Model **and** register it in the entity lists
 
 `docs/agents/` holds settings that the engineering skills read; it does not contain subagents. Subagents live in `.claude/agents/`.
 
-Subagents and workflow: `backend-builder` implements, `backend-reviewer` reviews (read-only), and `aiqfome-researcher`
-researches the aiqfome API (docs and forum only). Before opening a PR to `main`, run `/revisar-pr` on the feature branch:
+Subagents and workflow: `backend-builder` implements, `backend-reviewer` reviews (read-only). Before opening a PR to `main`, run `/revisar-pr` on the feature branch:
 it runs the build, the tests and `backend-reviewer` on the whole branch.
 
 ### Issue tracker

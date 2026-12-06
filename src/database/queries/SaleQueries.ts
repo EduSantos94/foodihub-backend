@@ -1,5 +1,5 @@
-import { Brackets, Repository, EntityManager } from 'typeorm';
-import { normalizeSql, searchWords } from '../../utils/search.js';
+import { Repository, EntityManager } from 'typeorm';
+import { applySearch, normalizeSql } from '../../utils/search.js';
 import { SaleModel } from '../models/SaleModel.js';
 import { SaleItemModel } from '../models/SaleItemModel.js';
 import { SaleIntegrationModel } from '../models/SaleIntegrationModel.js';
@@ -104,27 +104,16 @@ export class SaleQueries {
       .where('s.store_id = :storeId', { storeId });
     if (status) qb.andWhere('s.status = :status', { status });
     if (filters.customerId) qb.andWhere('s.customer_id = :customerId', { customerId: filters.customerId });
-    // every word must match one of: sale number, linked customer's name, aiqfome customer name or order number
-    searchWords(filters.search).forEach((term, i) => {
-      const p = `term${i}`;
-      qb.andWhere(
-        new Brackets((w) => {
-          w.where(`${normalizeSql("COALESCE(s.sale_number, '')")} LIKE :${p}`, { [p]: term })
-            .orWhere(
-              `EXISTS (SELECT 1 FROM customers c WHERE c.id = s.customer_id AND c.store_id = s.store_id
-                 AND ${normalizeSql("c.first_name || ' ' || COALESCE(c.last_name, '')")} LIKE :${p})`,
-              { [p]: term }
-            )
-            .orWhere(
-              `EXISTS (SELECT 1 FROM sale_integrations si WHERE si.sale_id = s.id
-                 AND (${normalizeSql("COALESCE(si.origin_data->>'customer_name', '')")} LIKE :${p}
-                   OR ${normalizeSql("COALESCE(si.external_order_number, '')")} LIKE :${p}
-                   OR ${normalizeSql("COALESCE(si.external_id, '')")} LIKE :${p}))`,
-              { [p]: term }
-            );
-        })
-      );
-    });
+    // every word must match: sale number, linked customer's name, aiqfome customer name or order number
+    applySearch(qb, filters.search, [
+      's.sale_number',
+      (w) => `EXISTS (SELECT 1 FROM customers c WHERE c.id = s.customer_id AND c.store_id = s.store_id
+                AND ${normalizeSql("c.first_name || ' ' || COALESCE(c.last_name, '')")} LIKE :${w})`,
+      (w) => `EXISTS (SELECT 1 FROM sale_integrations si WHERE si.sale_id = s.id
+                AND (${normalizeSql("COALESCE(si.origin_data->>'customer_name', '')")} LIKE :${w}
+                  OR ${normalizeSql("COALESCE(si.external_order_number, '')")} LIKE :${w}
+                  OR ${normalizeSql("COALESCE(si.external_id, '')")} LIKE :${w}))`,
+    ]);
     // id breaks ties so that paging never repeats or skips a sale with the same date
     return qb.orderBy('s.sale_date', 'DESC').addOrderBy('s.id', 'DESC').skip(skip).take(take).getManyAndCount();
   }

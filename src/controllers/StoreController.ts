@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { searchParam } from '../utils/search.js';
 import { StoreService } from '../services/StoreService.js';
 import { UpdateStoreRequest } from '../types/index.js';
 import { invalidateAuthCache } from '../middleware/auth.js';
@@ -65,6 +66,7 @@ export class StoreController {
       const result = await this.storeService.listStores({
         page: req.query.page ? parseInt(req.query.page as string) : 1,
         limit: req.query.limit ? Math.min(parseInt(req.query.limit as string), 100) : 10,
+        search: searchParam(req.query.search),
       });
       res.json({ success: true, ...result });
     } catch (error) {

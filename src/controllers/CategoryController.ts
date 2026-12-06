@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { searchParam } from '../utils/search.js';
 import { CategoryService } from '../services/CategoryService.js';
 import { CreateCategoryRequest, UpdateCategoryRequest, PaginationQuery } from '../types/index.js';
 
@@ -53,6 +54,7 @@ export class CategoryController {
       const query: PaginationQuery = {
         page: req.query.page ? parseInt(req.query.page as string) : 1,
         limit: req.query.limit ? parseInt(req.query.limit as string) : 10,
+        search: searchParam(req.query.search),
       };
 
       const categories = await this.categoryService.listCategories(query);

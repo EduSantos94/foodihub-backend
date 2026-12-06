@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { searchParam } from '../utils/search.js';
 import { SupplierService } from '../services/SupplierService.js';
 import { CreateSupplierRequest, UpdateSupplierRequest, PaginationQuery } from '../types/index.js';
 
@@ -53,6 +54,7 @@ export class SupplierController {
       const query: PaginationQuery = {
         page: req.query.page ? parseInt(req.query.page as string) : 1,
         limit: req.query.limit ? parseInt(req.query.limit as string) : 10,
+        search: searchParam(req.query.search),
       };
 
       const suppliers = await this.supplierService.listSuppliers(storeId, query);

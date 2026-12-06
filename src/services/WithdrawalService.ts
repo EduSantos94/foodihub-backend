@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
-import { Between, FindOptionsWhere, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
+import { applySearch } from '../utils/search.js';
 import { createDataSource } from '../database/connection.js';
 import { bulkInsert } from '../database/queries/bulkInsert.js';
 import { OwnerWithdrawalModel } from '../database/models/OwnerWithdrawalModel.js';
@@ -21,26 +22,31 @@ export class WithdrawalService {
     return this.repo;
   }
 
+  /** Withdrawals of a period, newest first; `total_amount` sums the whole filtered list (not just the page). */
   async list(
     storeId: string,
-    query: { page?: number; limit?: number; from?: string; to?: string }
+    query: { page?: number; limit?: number; from?: string; to?: string; search?: string }
   ): Promise<PaginatedResponse<WithdrawalResponse> & { total_amount: number }> {
     const repo = await this.repository();
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 10));
-    const where: FindOptionsWhere<OwnerWithdrawalModel> = { store_id: storeId };
     const from = query.from ? parseDate(query.from)?.date : undefined;
     const to = query.to ? parseDate(query.to)?.date : undefined;
     if ((query.from && !from) || (query.to && !to)) throw new Error('from and to must be dates (DD/MM/AAAA or YYYY-MM-DD)');
-    if (from || to) where.withdrawn_on = Between(from ?? '0001-01-01', to ?? '9999-12-31');
 
-    const [rows, total] = await repo.findAndCount({ where, order: { withdrawn_on: 'DESC', created_at: 'DESC' }, skip: (page - 1) * limit, take: limit });
-    const sum = await repo
-      .createQueryBuilder('w')
-      .select('COALESCE(SUM(w.amount), 0)', 'sum')
-      .where('w.store_id = :storeId', { storeId })
-      .andWhere(from || to ? 'w.withdrawn_on BETWEEN :from AND :to' : 'TRUE', { from: from ?? '0001-01-01', to: to ?? '9999-12-31' })
-      .getRawOne();
+    const filtered = () => {
+      const qb = repo.createQueryBuilder('w').where('w.store_id = :storeId', { storeId });
+      if (from || to) qb.andWhere('w.withdrawn_on BETWEEN :from AND :to', { from: from ?? '0001-01-01', to: to ?? '9999-12-31' });
+      return applySearch(qb, query.search, ['w.description', 'w.category', 'w.notes']);
+    };
+    const [rows, total] = await filtered()
+      .orderBy('w.withdrawn_on', 'DESC')
+      .addOrderBy('w.created_at', 'DESC')
+      .addOrderBy('w.id', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+    const sum = await filtered().select('COALESCE(SUM(w.amount), 0)', 'sum').getRawOne();
     return {
       data: rows.map((r) => this.map(r)),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },

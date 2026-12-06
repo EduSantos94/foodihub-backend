@@ -51,6 +51,12 @@ docker compose up -d --build && docker compose exec -T backend npm run migrate
 Response shape: `{ success: true, data, pagination? , message? }` or `{ success: false, error, status_code, timestamp }`.
 Lists take `?page=&limit=` (default 1/10) and return `pagination: { page, limit, total, total_pages }`.
 
+**List endpoints** all take `?search=` too: the frontend loads every list 10 at a time with a search field
+(`../frontend/docs/SCREENS.md`). In the query, build a QueryBuilder and call `applySearch(qb, search, columns, digitColumns)`
+from `utils/search.ts` (every word must match some column, accents and case ignored). End the order with the `id`, so
+infinite scroll never repeats or skips a row. Return the names of related records in the list (`customer_name`,
+`supplier_name`) instead of making the screen look them up. Cover a new search in `src/__integration__/lists.int.test.ts`.
+
 ## Rules to keep
 
 - **Multi-tenancy:** every query filters by `store_id` taken from the JWT, never from the body. Another tenant's id

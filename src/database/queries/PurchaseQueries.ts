@@ -3,6 +3,7 @@ import { PurchaseModel } from '../models/PurchaseModel.js';
 import { PurchaseItemModel } from '../models/PurchaseItemModel.js';
 import { SupplierModel } from '../models/SupplierModel.js';
 import { SupplyModel } from '../models/SupplyModel.js';
+import { applySearch, normalizeSql } from '../../utils/search.js';
 
 export interface SupplyLine {
   supply_id: string;
@@ -78,15 +79,34 @@ export class PurchaseQueries {
   async findAllByStore(
     storeId: string,
     skip = 0,
-    take = 10
+    take = 10,
+    search?: string
   ): Promise<[PurchaseModel[], number]> {
-    return this.purchaseRepository.findAndCount({
-      where: { store_id: storeId },
-      relations: ['items'],
-      order: { purchase_date: 'DESC' },
-      skip,
-      take,
-    });
+    const qb = this.purchaseRepository
+      .createQueryBuilder('p')
+      .leftJoinAndSelect('p.items', 'items')
+      .where('p.store_id = :storeId', { storeId });
+    // number, invoice, notes, the supplier's name or the name of a bought supply
+    applySearch(qb, search, [
+      'p.purchase_number',
+      'p.invoice_number',
+      'p.notes',
+      (w) => `EXISTS (SELECT 1 FROM suppliers sp WHERE sp.id = p.supplier_id AND sp.store_id = p.store_id
+                AND ${normalizeSql('sp.name')} LIKE :${w})`,
+      (w) => `EXISTS (SELECT 1 FROM purchase_items pi JOIN supplies su ON su.id = pi.supply_id
+                WHERE pi.purchase_id = p.id AND ${normalizeSql('su.name')} LIKE :${w})`,
+    ]);
+    return qb.orderBy('p.purchase_date', 'DESC').addOrderBy('p.id', 'DESC').skip(skip).take(take).getManyAndCount();
+  }
+
+  /** Names of the given suppliers of the store, by id (soft-deleted ones included, so old purchases keep the name). */
+  async findSupplierNames(storeId: string, ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const rows: { id: string; name: string }[] = await this.purchaseRepository.query(
+      'SELECT id, name FROM suppliers WHERE store_id = $1 AND id = ANY($2::uuid[])',
+      [storeId, ids]
+    );
+    return new Map(rows.map((r) => [r.id, r.name]));
   }
 
   async updatePurchase(id: string, storeId: string, data: Partial<PurchaseModel>): Promise<PurchaseModel | null> {

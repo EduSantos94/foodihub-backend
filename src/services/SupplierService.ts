@@ -70,7 +70,7 @@ export class SupplierService {
     const limit = query.limit || 10;
     const skip = (page - 1) * limit;
 
-    const [suppliers, total] = await q.findAllByStore(storeId, false, skip, limit);
+    const [suppliers, total] = await q.findAllByStore(storeId, false, skip, limit, query.search);
 
     return {
       data: suppliers.map((s) => this.mapSupplier(s)),

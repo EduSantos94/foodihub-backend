@@ -1,5 +1,6 @@
 import { Repository } from 'typeorm';
 import { CategoryModel } from '../models/CategoryModel.js';
+import { applySearch } from '../../utils/search.js';
 
 export class CategoryQueries {
   constructor(private categoryRepository: Repository<CategoryModel>) {}
@@ -21,16 +22,11 @@ export class CategoryQueries {
     });
   }
 
-  async findAllCategories(onlyActive = false, skip = 0, take = 10): Promise<[CategoryModel[], number]> {
-    const where: any = {};
-    if (onlyActive) where.active = true;
-
-    return this.categoryRepository.findAndCount({
-      where,
-      order: { created_at: 'DESC' },
-      skip,
-      take,
-    });
+  async findAllCategories(onlyActive = false, skip = 0, take = 10, search?: string): Promise<[CategoryModel[], number]> {
+    const qb = this.categoryRepository.createQueryBuilder('c');
+    if (onlyActive) qb.andWhere('c.active = true');
+    applySearch(qb, search, ['c.name', 'c.description']);
+    return qb.orderBy('c.created_at', 'DESC').addOrderBy('c.id', 'DESC').skip(skip).take(take).getManyAndCount();
   }
 
   async updateCategory(id: string, data: Partial<CategoryModel>): Promise<CategoryModel | null> {

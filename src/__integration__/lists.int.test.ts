@@ -75,3 +75,78 @@ describe.skipIf(!RUN)('sale and customer lists: search, customer filter and summ
     await expect(sales.listSales(otherStoreId, { customer_id: joseId })).rejects.toThrow('Customer not found');
   });
 });
+
+describe.skipIf(!RUN)('the standard list search on every resource (real database)', () => {
+  let t: TestStore;
+  const tag = `zq${Date.now().toString(36)}`; // unique word, so global lists (categories, stores) only match our rows
+  const q = (sql: string, params: unknown[] = []) => t.ds.query(sql, params);
+  const one = async (sql: string, params: unknown[]) => (await q(sql, params))[0].id as string;
+
+  beforeAll(async () => {
+    t = await createTestStore('search');
+    await q("INSERT INTO products(store_id, name, description, price, amount) VALUES ($1, 'Pão de Mel', 'cobertura de chocolate', 5, 1), ($1, 'Bolo', NULL, 9, 1)", [t.storeId]);
+    const sup = await one("INSERT INTO suppliers(store_id, name, phone, cnpj) VALUES ($1, 'Atacadão Açúcar', '44999887766', '12345678000199') RETURNING id", [t.storeId]);
+    await q("INSERT INTO suppliers(store_id, name) VALUES ($1, 'Mercado Central')", [t.storeId]);
+    const leite = await one("INSERT INTO supplies(store_id, name, unit_measure) VALUES ($1, 'Leite Condensado', 'un') RETURNING id", [t.storeId]);
+    await q("INSERT INTO supplies(store_id, name, unit_measure) VALUES ($1, 'Farinha', 'kg')", [t.storeId]);
+    const p1 = await one("INSERT INTO purchases(store_id, supplier_id, purchase_date, purchase_number) VALUES ($1, $2, '2026-01-05', 'C-1') RETURNING id", [t.storeId, sup]);
+    await q('INSERT INTO purchase_items(purchase_id, supply_id, quantity, unit_price, total_price) VALUES ($1, $2, 2, 8, 16)', [p1, leite]);
+    await q("INSERT INTO purchases(store_id, supplier_id, purchase_date, purchase_number) VALUES ($1, $2, '2026-01-06', 'C-2')", [t.storeId, sup]);
+    await q("INSERT INTO owner_withdrawals(store_id, withdrawn_on, description, category, amount) VALUES ($1, '2026-01-10', 'Distribuição de lucro', 'Empresa', 300), ($1, '2026-01-11', 'Remédio', 'Farmácia', 40)", [t.storeId]);
+    await q("INSERT INTO integrations(store_id, name, type) VALUES ($1, 'Loja no aiqfome', 'aiqfome'), ($1, 'Site', 'custom')", [t.storeId]);
+    await q("INSERT INTO users(store_id, email, password_hash, first_name, last_name, role) VALUES ($1, $2, 'x', 'Júlia', 'Souza', 'staff')", [t.storeId, `${tag}@int-test.local`]);
+    await q('INSERT INTO categories(name, description) VALUES ($1, $2)', [`Doces ${tag}`, 'Brigadeiros e afins']);
+  });
+  afterAll(async () => {
+    await t?.ds.query('DELETE FROM categories WHERE name = $1', [`Doces ${tag}`]);
+    await t?.ds.query('DELETE FROM purchases WHERE store_id = $1', [t.storeId]);
+    await t?.ds.query('DELETE FROM users WHERE store_id = $1', [t.storeId]);
+    await t?.cleanup();
+  });
+
+  it('products, suppliers (also by phone/CNPJ digits), supplies and integrations', async () => {
+    const { ProductService } = await import('../services/ProductService.js');
+    const { SupplierService } = await import('../services/SupplierService.js');
+    const { SupplyService } = await import('../services/SupplyService.js');
+    const { IntegrationService } = await import('../services/IntegrationService.js');
+    const names = (r: { data: { name: string }[] }) => r.data.map((x) => x.name);
+
+    expect(names(await new ProductService().listProducts(t.storeId, { search: 'pao mel' }))).toEqual(['Pão de Mel']);
+    expect(names(await new ProductService().listProducts(t.storeId, { search: 'CHOCOLATE' }))).toEqual(['Pão de Mel']);
+    expect((await new ProductService().listProducts(t.storeId, {})).pagination.total).toBe(2);
+    expect(names(await new SupplierService().listSuppliers(t.storeId, { search: 'acucar' }))).toEqual(['Atacadão Açúcar']);
+    expect(names(await new SupplierService().listSuppliers(t.storeId, { search: '(44) 99988' }))).toEqual(['Atacadão Açúcar']);
+    expect(names(await new SupplierService().listSuppliers(t.storeId, { search: '12.345.678' }))).toEqual(['Atacadão Açúcar']);
+    expect(names(await new SupplyService().listSupplies(t.storeId, { search: 'leite' }))).toEqual(['Leite Condensado']);
+    expect(names(await new IntegrationService().listIntegrations(t.storeId, { search: 'aiqfome' }))).toEqual(['Loja no aiqfome']);
+  });
+
+  it('purchases by number, supplier name or a bought supply', async () => {
+    const { PurchaseService } = await import('../services/PurchaseService.js');
+    const nums = async (search: string) => (await new PurchaseService().listPurchases(t.storeId, { search })).data.map((p) => p.purchase_number);
+    expect(await nums('atacadao')).toEqual(['C-2', 'C-1']);
+    expect((await new PurchaseService().listPurchases(t.storeId, { search: 'c-1' })).data[0].supplier_name).toBe('Atacadão Açúcar');
+    expect(await nums('condensado')).toEqual(['C-1']);
+    expect(await nums('c-2')).toEqual(['C-2']);
+    expect(await nums('nada disso')).toEqual([]);
+  });
+
+  it('withdrawals: the total follows the search', async () => {
+    const { WithdrawalService } = await import('../services/WithdrawalService.js');
+    const r = await new WithdrawalService().list(t.storeId, { search: 'farmacia' });
+    expect(r.data.map((w) => w.description)).toEqual(['Remédio']);
+    expect(r.total_amount).toBe(40);
+    expect((await new WithdrawalService().list(t.storeId, {})).total_amount).toBe(340);
+  });
+
+  it('users of the store, categories and stores', async () => {
+    const { UserService } = await import('../services/UserService.js');
+    const { CategoryService } = await import('../services/CategoryService.js');
+    const { StoreService } = await import('../services/StoreService.js');
+    expect((await new UserService().getUsersByStore(t.storeId, { search: 'julia' })).data.map((u) => u.email)).toEqual([`${tag}@int-test.local`]);
+    expect((await new CategoryService().listCategories({ search: `${tag} doces` })).data.map((c) => c.name)).toEqual([`Doces ${tag}`]);
+    expect((await new CategoryService().listCategories({ search: 'brigadeiros ' + tag })).pagination.total).toBe(1);
+    const stores = await new StoreService().listStores({ search: 'search', limit: 100 });
+    expect(stores.data.some((s) => s.id === t.storeId)).toBe(true);
+  });
+});

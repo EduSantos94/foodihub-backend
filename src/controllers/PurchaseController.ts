@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { searchParam } from '../utils/search.js';
 import { PurchaseService } from '../services/PurchaseService.js';
 import { CreatePurchaseRequest, UpdatePurchaseRequest, PaginationQuery } from '../types/index.js';
 
@@ -58,6 +59,7 @@ export class PurchaseController {
       const query: PaginationQuery = {
         page: req.query.page ? parseInt(req.query.page as string) : 1,
         limit: req.query.limit ? parseInt(req.query.limit as string) : 10,
+        search: searchParam(req.query.search),
       };
       const purchases = await this.purchaseService.listPurchases(storeId, query);
       res.json({ success: true, data: purchases.data, pagination: purchases.pagination });

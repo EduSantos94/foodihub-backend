@@ -38,6 +38,11 @@ names. Rules come from `CLAUDE.md` and `docs/FOODIHUB_CONTEXT.md` (sections "Est
 11. `unit_price` and totals are computed on the server from the product, never taken from the body.
 12. NUMERIC values are converted with `Number()` before arithmetic or comparison.
 
+## Lists
+
+13. A list endpoint takes `?search=` through `applySearch` (`utils/search.ts`), keeps the `store_id` filter, ends its
+    order with the `id`, and returns related names (`customer_name`, `supplier_name`) in the rows. See "List endpoints" in `CLAUDE.md`.
+
 If Docker's `db` is up you may run `npm test` or `npm run test:integration` to confirm a suspicion. Say whether you did.
 
 ## Output

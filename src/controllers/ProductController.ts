@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { searchParam } from '../utils/search.js';
 import { ProductService } from '../services/ProductService.js';
 import {
   CreateProductRequest,
@@ -64,6 +65,7 @@ export class ProductController {
       const query: PaginationQuery = {
         page: req.query.page ? parseInt(req.query.page as string) : 1,
         limit: req.query.limit ? parseInt(req.query.limit as string) : 10,
+        search: searchParam(req.query.search),
       };
 
       const products = await this.productService.listProducts(storeId, query);

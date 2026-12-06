@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { searchParam } from '../utils/search.js';
 import { IntegrationService } from '../services/IntegrationService.js';
 import {
   CreateIntegrationRequest,
@@ -168,6 +169,7 @@ export class IntegrationController {
     return {
       page: req.query.page ? parseInt(req.query.page as string) : 1,
       limit: req.query.limit ? parseInt(req.query.limit as string) : 10,
+      search: searchParam(req.query.search),
     };
   }
 

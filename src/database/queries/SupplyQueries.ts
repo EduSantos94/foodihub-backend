@@ -1,5 +1,6 @@
 import { Repository } from 'typeorm';
 import { SupplyModel } from '../models/SupplyModel.js';
+import { applySearch } from '../../utils/search.js';
 
 export class SupplyQueries {
   constructor(private supplyRepository: Repository<SupplyModel>) {}
@@ -25,17 +26,13 @@ export class SupplyQueries {
     storeId: string,
     onlyActive = false,
     skip = 0,
-    take = 10
+    take = 10,
+    search?: string
   ): Promise<[SupplyModel[], number]> {
-    const where: any = { store_id: storeId };
-    if (onlyActive) where.active = true;
-
-    return this.supplyRepository.findAndCount({
-      where,
-      order: { name: 'ASC' },
-      skip,
-      take,
-    });
+    const qb = this.supplyRepository.createQueryBuilder('s').where('s.store_id = :storeId', { storeId });
+    if (onlyActive) qb.andWhere('s.active = true');
+    applySearch(qb, search, ['s.name', 's.description', 's.unit_measure']);
+    return qb.orderBy('s.name', 'ASC').addOrderBy('s.id', 'ASC').skip(skip).take(take).getManyAndCount();
   }
 
   async updateSupply(id: string, storeId: string, data: Partial<SupplyModel>): Promise<SupplyModel | null> {

@@ -2,6 +2,7 @@ import { Repository } from 'typeorm';
 import { IntegrationModel } from '../models/IntegrationModel.js';
 import { WebhookModel } from '../models/WebhookModel.js';
 import { WebhookEventModel } from '../models/WebhookEventModel.js';
+import { applySearch } from '../../utils/search.js';
 
 export class IntegrationQueries {
   constructor(
@@ -25,13 +26,10 @@ export class IntegrationQueries {
     return this.integrationRepository.findOne({ where: { type: type as any, store_id: storeId } });
   }
 
-  async findAllByStore(storeId: string, skip = 0, take = 10): Promise<[IntegrationModel[], number]> {
-    return this.integrationRepository.findAndCount({
-      where: { store_id: storeId },
-      order: { name: 'ASC' },
-      skip,
-      take,
-    });
+  async findAllByStore(storeId: string, skip = 0, take = 10, search?: string): Promise<[IntegrationModel[], number]> {
+    const qb = this.integrationRepository.createQueryBuilder('i').where('i.store_id = :storeId', { storeId });
+    applySearch(qb, search, ['i.name', 'i.type']);
+    return qb.orderBy('i.name', 'ASC').addOrderBy('i.id', 'ASC').skip(skip).take(take).getManyAndCount();
   }
 
   async updateIntegration(

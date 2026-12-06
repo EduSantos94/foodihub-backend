@@ -1,4 +1,5 @@
 import { normalizeBrazilianFields } from '../utils/brazil.js';
+import { applySearch } from '../utils/search.js';
 import { Repository } from 'typeorm';
 import bcrypt from 'bcryptjs';
 import { createDataSource } from '../database/connection.js';
@@ -152,14 +153,10 @@ export class UserService {
     const limit = query.limit || 10;
     const skip = (page - 1) * limit;
 
-    const [users, total] = await this.userRepository!.findAndCount({
-      where: { store_id: storeId },
-      skip,
-      take: limit,
-      order: {
-        created_at: query.order || 'DESC',
-      },
-    });
+    const qb = this.userRepository!.createQueryBuilder('u').where('u.store_id = :storeId', { storeId });
+    applySearch(qb, query.search, ['u.first_name', 'u.last_name', 'u.email']);
+    const order = query.order === 'ASC' ? 'ASC' : 'DESC';
+    const [users, total] = await qb.orderBy('u.created_at', order).addOrderBy('u.id', order).skip(skip).take(limit).getManyAndCount();
 
     return {
       data: users.map((user) => this.mapToResponse(user)),

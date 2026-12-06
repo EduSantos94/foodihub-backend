@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { searchParam } from '../utils/search.js';
 import { UserService } from '../services/UserService.js';
 import { invalidateAuthCache } from '../middleware/auth.js';
 import {
@@ -133,6 +134,7 @@ export class UserController {
         page: req.query.page ? parseInt(req.query.page as string) : 1,
         limit: req.query.limit ? parseInt(req.query.limit as string) : 10,
         order: (req.query.order as 'ASC' | 'DESC') || 'DESC',
+        search: searchParam(req.query.search),
       };
 
       const users = await this.userService.getUsersByStore(storeId, query);

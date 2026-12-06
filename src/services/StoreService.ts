@@ -1,4 +1,5 @@
 import { Repository } from 'typeorm';
+import { applySearch } from '../utils/search.js';
 import { createDataSource } from '../database/connection.js';
 import { StoreModel } from '../database/models/StoreModel.js';
 import { UserModel } from '../database/models/UserModel.js';
@@ -94,11 +95,14 @@ export class StoreService {
     await this.ensureRepositories();
     const page = query.page || 1;
     const limit = query.limit || 10;
-    const [stores, total] = await this.storeRepository!.findAndCount({
-      order: { created_at: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
-    });
+    const qb = this.storeRepository!.createQueryBuilder('s');
+    applySearch(qb, query.search, ['s.name', 's.email', 's.city'], ['s.document', 's.phone']);
+    const [stores, total] = await qb
+      .orderBy('s.created_at', 'DESC')
+      .addOrderBy('s.id', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
     return {
       data: stores.map((s) => this.mapToResponse(s)),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },

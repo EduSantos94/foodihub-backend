@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { searchParam } from '../utils/search.js';
 import { WithdrawalService } from '../services/WithdrawalService.js';
 
 /** Owner withdrawals (pró-labore). The routes already require admin/manager. */
@@ -7,8 +8,8 @@ export class WithdrawalController {
 
   async list(req: Request, res: Response): Promise<void> {
     try {
-      const { page, limit, from, to } = req.query as Record<string, string | undefined>;
-      const result = await this.service.list((req as any).user.store_id, { page: Number(page) || 1, limit: Number(limit) || 10, from, to });
+      const { page, limit, from, to, search } = req.query as Record<string, string | undefined>;
+      const result = await this.service.list((req as any).user.store_id, { page: Number(page) || 1, limit: Number(limit) || 10, from, to, search: searchParam(search) });
       res.json({ success: true, data: result.data, pagination: result.pagination, total_amount: result.total_amount });
     } catch (error) {
       this.handleError(error, res);

@@ -45,6 +45,7 @@ describe('PurchaseService', () => {
       createPurchaseWithItems: vi.fn().mockResolvedValue(mockPurchaseId),
       findPurchaseById: vi.fn(),
       findAllByStore: vi.fn(),
+      findSupplierNames: vi.fn().mockResolvedValue(new Map()),
       updatePurchase: vi.fn(),
       deletePurchaseAndRevertStock: vi.fn(),
     };
@@ -212,7 +213,7 @@ describe('PurchaseService', () => {
 
       await service.listPurchases(mockStoreId, { page: 2, limit: 10 });
 
-      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(mockStoreId, 10, 10);
+      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(mockStoreId, 10, 10, undefined);
     });
   });
 

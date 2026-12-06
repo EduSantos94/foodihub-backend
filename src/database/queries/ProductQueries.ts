@@ -2,6 +2,7 @@ import { Repository } from 'typeorm';
 import { ProductModel } from '../models/ProductModel.js';
 import { ProductSizeModel } from '../models/ProductSizeModel.js';
 import { CategoryModel } from '../models/CategoryModel.js';
+import { applySearch } from '../../utils/search.js';
 
 export class ProductQueries {
   constructor(
@@ -31,18 +32,16 @@ export class ProductQueries {
     storeId: string,
     onlyActive = false,
     skip = 0,
-    take = 10
+    take = 10,
+    search?: string
   ): Promise<[ProductModel[], number]> {
-    const where: any = { store_id: storeId, deleted_at: undefined };
-    if (onlyActive) where.active = true;
-
-    return this.productRepository.findAndCount({
-      where,
-      relations: ['sizes'],
-      order: { created_at: 'DESC' },
-      skip,
-      take,
-    });
+    const qb = this.productRepository
+      .createQueryBuilder('p')
+      .leftJoinAndSelect('p.sizes', 'sizes')
+      .where('p.store_id = :storeId', { storeId });
+    if (onlyActive) qb.andWhere('p.active = true');
+    applySearch(qb, search, ['p.name', 'p.description']);
+    return qb.orderBy('p.created_at', 'DESC').addOrderBy('p.id', 'DESC').skip(skip).take(take).getManyAndCount();
   }
 
   async updateProduct(

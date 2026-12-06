@@ -112,7 +112,7 @@ describe('SupplyService', () => {
 
       await service.listSupplies(mockStoreId, { page: 3, limit: 5 });
 
-      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(mockStoreId, false, 10, 5);
+      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(mockStoreId, false, 10, 5, undefined);
     });
   });
 

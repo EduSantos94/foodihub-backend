@@ -121,7 +121,7 @@ describe('CategoryService', () => {
 
       await service.listCategories({ page: 3, limit: 5 });
 
-      expect(mockQueries.findAllCategories).toHaveBeenCalledWith(false, 10, 5);
+      expect(mockQueries.findAllCategories).toHaveBeenCalledWith(false, 10, 5, undefined);
     });
   });
 

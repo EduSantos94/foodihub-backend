@@ -69,7 +69,7 @@ export class ProductService {
     const limit = query.limit || 10;
     const skip = (page - 1) * limit;
 
-    const [products, total] = await q.findAllByStore(storeId, false, skip, limit);
+    const [products, total] = await q.findAllByStore(storeId, false, skip, limit, query.search);
 
     return {
       data: products.map((p) => this.mapProduct(p)),

@@ -60,7 +60,7 @@ export class SupplyService {
     const limit = query.limit || 10;
     const skip = (page - 1) * limit;
 
-    const [supplies, total] = await q.findAllByStore(storeId, false, skip, limit);
+    const [supplies, total] = await q.findAllByStore(storeId, false, skip, limit, query.search);
     return {
       data: supplies.map((s) => this.mapSupply(s)),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },

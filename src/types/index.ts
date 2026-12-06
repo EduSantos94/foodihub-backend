@@ -129,6 +129,8 @@ export interface PaginationQuery {
   limit?: number;
   sort?: string;
   order?: 'ASC' | 'DESC';
+  /** List search (`?search=`): every word must match; see utils/search.ts */
+  search?: string;
 }
 
 export interface PaginatedResponse<T> {
@@ -437,6 +439,8 @@ export interface PurchaseResponse {
   id: string;
   store_id: string;
   supplier_id: string;
+  /** Only in lists: the supplier's name */
+  supplier_name?: string | null;
   purchase_number?: string;
   purchase_date: Date;
   delivery_date?: Date;

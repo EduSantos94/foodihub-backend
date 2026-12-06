@@ -104,9 +104,10 @@ export class PurchaseService {
     const limit = query.limit || 10;
     const skip = (page - 1) * limit;
 
-    const [purchases, total] = await q.findAllByStore(storeId, skip, limit);
+    const [purchases, total] = await q.findAllByStore(storeId, skip, limit, query.search);
+    const names = await q.findSupplierNames(storeId, [...new Set(purchases.map((p) => p.supplier_id))]);
     return {
-      data: purchases.map((p) => this.mapPurchase(p)),
+      data: purchases.map((p) => ({ ...this.mapPurchase(p), supplier_name: names.get(p.supplier_id) ?? null })),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },
     };
   }

@@ -85,7 +85,7 @@ export class IntegrationService {
     const limit = query.limit || 10;
     const skip = (page - 1) * limit;
 
-    const [integrations, total] = await q.findAllByStore(storeId, skip, limit);
+    const [integrations, total] = await q.findAllByStore(storeId, skip, limit, query.search);
     return {
       data: integrations.map((i) => this.mapIntegration(i)),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },

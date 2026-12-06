@@ -1,5 +1,6 @@
-import { Repository } from 'typeorm';
+import { Brackets, Repository } from 'typeorm';
 import { CustomerModel } from '../models/CustomerModel.js';
+import { digitsTerm, normalizeSql, searchWords } from '../../utils/search.js';
 
 export class CustomerQueries {
   constructor(private customerRepository: Repository<CustomerModel>) {}
@@ -21,21 +22,36 @@ export class CustomerQueries {
     });
   }
 
+  /** Lists the store's customers; `search` matches name or e-mail (no accents/case) or phone digits, A to Z. */
   async findAllByStore(
     storeId: string,
     onlyActive = false,
     skip = 0,
-    take = 10
+    take = 10,
+    search?: string
   ): Promise<[CustomerModel[], number]> {
-    const where: any = { store_id: storeId, deleted_at: undefined };
-    if (onlyActive) where.active = true;
-
-    return this.customerRepository.findAndCount({
-      where,
-      order: { created_at: 'DESC' },
-      skip,
-      take,
-    });
+    const qb = this.customerRepository.createQueryBuilder('c').where('c.store_id = :storeId', { storeId });
+    if (onlyActive) qb.andWhere('c.active = true');
+    const words = searchWords(search);
+    if (words.length) {
+      const digits = digitsTerm(search);
+      const name = normalizeSql("c.first_name || ' ' || COALESCE(c.last_name, '') || ' ' || COALESCE(c.email, '')");
+      qb.andWhere(
+        new Brackets((w) => {
+          // every word in the name or e-mail, or the digits in the phone
+          w.where(
+            new Brackets((all) => {
+              words.forEach((word, i) => all.andWhere(`${name} LIKE :w${i}`, { [`w${i}`]: word }));
+            })
+          );
+          if (digits) w.orWhere('c.phone LIKE :digits', { digits });
+        })
+      );
+      qb.orderBy('c.first_name', 'ASC').addOrderBy('c.last_name', 'ASC');
+    } else {
+      qb.orderBy('c.created_at', 'DESC');
+    }
+    return qb.skip(skip).take(take).getManyAndCount();
   }
 
   async updateCustomer(

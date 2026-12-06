@@ -62,4 +62,12 @@ router.put('/:id', (req, res) => controller.updateSale(req, res));
 // POST /api/sales/:id/cancel - cancel sale and restore stock (admin/manager only)
 router.post('/:id/cancel', authorizeRole('admin', 'manager'), (req, res) => controller.cancelSale(req, res));
 
+// Orders imported from the aiqfome file (admin/manager only).
+// PUT /api/sales/:id/aiqfome - correct status, payment, values, notes; the next import leaves the order alone
+router.put('/:id/aiqfome', authorizeRole('admin', 'manager'), (req, res) => controller.editAiqfomeOrder(req, res));
+// PUT /api/sales/:id/items - set the products bought (catalog prices; takes stock, gives the old items' stock back)
+router.put('/:id/items', authorizeRole('admin', 'manager'), (req, res) => controller.setAiqfomeItems(req, res));
+// PUT /api/sales/:id/customer - link the order to a customer of the store
+router.put('/:id/customer', authorizeRole('admin', 'manager'), (req, res) => controller.setAiqfomeCustomer(req, res));
+
 export { router as saleRoutes };

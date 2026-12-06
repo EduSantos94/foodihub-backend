@@ -44,6 +44,8 @@ describe('SaleService', () => {
       createSaleWithItems: vi.fn(),
       findSaleById: vi.fn(),
       findAllByStore: vi.fn(),
+      findCustomerNames: vi.fn().mockResolvedValue(new Map()),
+      customerSummary: vi.fn(),
       updateSale: vi.fn(),
       cancelSale: vi.fn(),
     };
@@ -190,8 +192,46 @@ describe('SaleService', () => {
     it('should list with pagination and status filter', async () => {
       mockQueries.findAllByStore.mockResolvedValue([[savedSale], 1]);
       const result = await service.listSales(storeId, { page: 2, limit: 5, status: 'pending' });
-      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(storeId, 'pending', 5, 5);
+      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(storeId, 'pending', 5, 5, {
+        customerId: undefined,
+        search: undefined,
+      });
       expect(result.pagination).toEqual({ page: 2, limit: 5, total: 1, total_pages: 1 });
+      expect(result.summary).toBeUndefined();
+    });
+
+    it('should attach the linked customer name and pass the search on', async () => {
+      const customerId = '11111111-1111-4111-8111-111111111111';
+      mockQueries.findAllByStore.mockResolvedValue([[{ ...savedSale, customer_id: customerId }, savedSale], 2]);
+      mockQueries.findCustomerNames.mockResolvedValue(new Map([[customerId, 'Ana Teste']]));
+      const result = await service.listSales(storeId, { page: 1, limit: 10, search: 'ana' });
+      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(storeId, undefined, 0, 10, {
+        customerId: undefined,
+        search: 'ana',
+      });
+      expect(mockQueries.findCustomerNames).toHaveBeenCalledWith(storeId, [customerId]);
+      expect(result.data[0].customer_name).toBe('Ana Teste');
+    });
+
+    it('should return the customer summary when filtering by customer', async () => {
+      const customerId = '11111111-1111-4111-8111-111111111111';
+      mockQueries.findCustomerById.mockResolvedValue({ id: customerId });
+      mockQueries.customerSummary.mockResolvedValue({
+        orders: 3, cancelled: 1, total_spent: '100.00', pending_amount: '20.00',
+        first_order_at: new Date('2026-01-01'), last_order_at: new Date('2026-03-01'),
+      });
+      mockQueries.findAllByStore.mockResolvedValue([[], 0]);
+      const result = await service.listSales(storeId, { customer_id: customerId });
+      expect(mockQueries.findCustomerById).toHaveBeenCalledWith(customerId, storeId);
+      expect(result.summary).toMatchObject({ orders: 3, cancelled: 1, total_spent: 100, pending_amount: 20, average_ticket: 33.33 });
+    });
+
+    it('should answer not found for a customer of another store', async () => {
+      mockQueries.findCustomerById.mockResolvedValue(null);
+      await expect(
+        service.listSales(storeId, { customer_id: '11111111-1111-4111-8111-111111111111' })
+      ).rejects.toThrow('Customer not found');
+      expect(mockQueries.findAllByStore).not.toHaveBeenCalled();
     });
   });
 

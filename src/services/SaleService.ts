@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { createDataSource } from '../database/connection.js';
 import { SaleModel } from '../database/models/SaleModel.js';
 import { SaleItemModel } from '../database/models/SaleItemModel.js';
@@ -15,18 +15,42 @@ import { buildSale, CatalogProduct, prepareSaleLine, SaleHistoryRow, SaleLine, S
 import { WebhookDispatcher, WebhookEventType } from './WebhookDispatcher.js';
 import {
   CreateSaleRequest,
+  CreateSaleItemRequest,
   UpdateSaleRequest,
+  UpdateAiqfomeOrderRequest,
+  SalePaymentMethod,
   SaleResponse,
   SaleItemResponse,
   SaleIntegrationResponse,
   PaginatedResponse,
   PaginationQuery,
+  SaleListQuery,
+  CustomerOrderSummary,
   SaleStatus,
 } from '../types/index.js';
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 /** NUMERIC columns arrive as text; NULL stays null. */
 const money = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const AIQFOME_EDIT_STATUSES = ['pending', 'delivered', 'cancelled'] as const;
+const SALE_PAYMENT_METHODS: SalePaymentMethod[] = ['cash', 'credit_card', 'debit_card', 'pix', 'bank_transfer', 'other'];
+const MAX_ORDER_AMOUNT = 1_000_000;
+const MAX_ORDER_ITEMS = 100;
+
+/** An aiqfome order as read (and locked) for a correction. NUMERIC columns are text. */
+interface LockedAiqfomeOrder {
+  status: SaleStatus;
+  payment_method: SalePaymentMethod;
+  delivery_type: 'delivery' | 'takeout' | 'dine_in';
+  subtotal: string;
+  delivery_fee: string;
+  notes: string | null;
+  si_id: string;
+  platform_fee: string | null;
+  platform_fee_rate: string | null;
+  net_amount: string | null;
+}
 
 export class SaleService {
   private queries?: SaleQueries;
@@ -146,19 +170,47 @@ export class SaleService {
     return this.mapSale(sale);
   }
 
+  /**
+   * Lists sales with the linked customer's name. With `customer_id`, it also returns that customer's
+   * order summary (404 when the customer is not in the store).
+   */
   async listSales(
     storeId: string,
-    query: PaginationQuery & { status?: SaleStatus }
-  ): Promise<PaginatedResponse<SaleResponse>> {
+    query: SaleListQuery
+  ): Promise<PaginatedResponse<SaleResponse> & { summary?: CustomerOrderSummary }> {
     const q = await this.ensureQueries();
     const page = query.page || 1;
     const limit = query.limit || 10;
     const skip = (page - 1) * limit;
 
-    const [sales, total] = await q.findAllByStore(storeId, query.status, skip, limit);
+    let summary: CustomerOrderSummary | undefined;
+    if (query.customer_id) {
+      if (!(await q.findCustomerById(query.customer_id, storeId))) throw new Error('Customer not found');
+      const r = await q.customerSummary(storeId, query.customer_id);
+      summary = {
+        orders: Number(r?.orders ?? 0),
+        cancelled: Number(r?.cancelled ?? 0),
+        total_spent: Number(r?.total_spent ?? 0),
+        pending_amount: Number(r?.pending_amount ?? 0),
+        average_ticket: Number(r?.orders) ? Math.round((Number(r.total_spent) / Number(r.orders)) * 100) / 100 : 0,
+        first_order_at: r?.first_order_at ?? null,
+        last_order_at: r?.last_order_at ?? null,
+      };
+    }
+
+    const [sales, total] = await q.findAllByStore(storeId, query.status, skip, limit, {
+      customerId: query.customer_id,
+      search: query.search,
+    });
+    const ids = [...new Set(sales.map((s) => s.customer_id).filter((id): id is string => !!id))];
+    const names = await q.findCustomerNames(storeId, ids);
     return {
-      data: sales.map((s) => this.mapSale(s)),
+      data: sales.map((s) => ({
+        ...this.mapSale(s),
+        ...(s.customer_id ? { customer_name: names.get(s.customer_id) ?? null } : {}),
+      })),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },
+      ...(summary ? { summary } : {}),
     };
   }
 
@@ -302,7 +354,7 @@ export class SaleService {
               delivery_type: 'takeout',
               subtotal: r.subtotal,
               discount: r.discount,
-              tax: 0,
+              tax: r.surcharge ?? 0,
               total_amount: r.total,
               status: r.paymentStatus === 'cancelled' ? 'cancelled' : 'delivered',
               payment_method: r.method,
@@ -337,6 +389,20 @@ export class SaleService {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) throw new Error('Invalid batch id');
     const ds = await createDataSource();
     const counts = await ds.transaction(async (manager) => {
+      // aiqfome orders of the batch may have items added by hand, which took stock: give it back before removing them.
+      // (Sales-history imports never take stock, so their items are left out.)
+      await manager.query(
+        `UPDATE products p SET amount = p.amount + x.quantity, updated_at = NOW()
+           FROM (SELECT it.product_id, SUM(it.quantity) AS quantity
+                   FROM sale_items it
+                   JOIN sales s ON s.id = it.sale_id
+                   JOIN sale_integrations si ON si.sale_id = s.id
+                  WHERE s.store_id = $1 AND s.import_batch_id = $2 AND s.status <> 'cancelled'
+                    AND si.origin = 'aiqfome' AND si.origin_data->>'source' = 'aiqfome_csv'
+                  GROUP BY it.product_id) x
+          WHERE p.id = x.product_id AND p.store_id = $1`,
+        [storeId, batchId]
+      );
       const sales = await manager.createQueryBuilder().delete().from(SaleModel).where('store_id = :storeId AND import_batch_id = :batchId', { storeId, batchId }).execute();
       const products = await manager
         .createQueryBuilder()
@@ -354,7 +420,9 @@ export class SaleService {
    * Imports the aiqfome "relatório de pedidos" (one row per order, no products). Needs an active aiqfome integration.
    * A new order becomes a sale (total = products + delivery) with its marketplace money in sale_integrations; an order
    * imported before is UPDATED when the file changed it (e.g. it was cancelled later), and left alone otherwise. The file
-   * is the source of truth for these orders: they never touched stock, so no stock and no webhooks are involved.
+   * is the source of truth for these orders, except for an order corrected by hand (edited_at), which is left alone.
+   * The import itself never takes stock and fires no webhooks; items added by hand did take stock, so an order that the
+   * file cancels gives it back (and one the file reopens is left to be done by hand).
    * `dry_run` only reports. `batch_id` (undo with undoSaleHistory) covers the orders created by this run.
    */
   async importAiqfomeOrders(storeId: string, rows: AiqfomeOrderRow[], options: { dry_run?: boolean } = {}): Promise<ImportResult> {
@@ -397,7 +465,7 @@ export class SaleService {
 
     const batchId = randomUUID();
     const toCreate: Line[] = [];
-    const toUpdate: { line: Line; saleId: string; integrationRowId: string }[] = [];
+    const toUpdate: { line: Line; saleId: string; integrationRowId: string; givesStockBack: boolean }[] = [];
     const vanished = new Set<number>();
 
     try {
@@ -405,7 +473,7 @@ export class SaleService {
         // One import at a time per integration; the unique index is the backstop
         await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`aiqfome-import:${integration.id}`]);
 
-        const stored = new Map<string, StoredAiqfomeOrder & { sale_id: string; si_id: string; from_file: boolean }>();
+        const stored = new Map<string, StoredAiqfomeOrder & { sale_id: string; si_id: string; from_file: boolean; edited: boolean; has_items: boolean }>();
         const numbers = valid.map((l) => l.data!.number);
         for (let i = 0; i < numbers.length; i += 1000) {
           const found = await m.query(
@@ -414,7 +482,9 @@ export class SaleService {
                     si.platform_fee_rate, si.platform_fee, si.net_amount, si.paid_online,
                     si.origin_data->>'status_raw' AS status_raw, si.origin_data->>'payment_label' AS payment_label,
                     si.origin_data->>'customer_name' AS customer_name,
-                    (s.import_batch_id IS NOT NULL AND si.origin_data->>'source' = 'aiqfome_csv') AS from_file
+                    (s.import_batch_id IS NOT NULL AND si.origin_data->>'source' = 'aiqfome_csv') AS from_file,
+                    si.edited_at IS NOT NULL AS edited,
+                    EXISTS (SELECT 1 FROM sale_items it WHERE it.sale_id = s.id) AS has_items
                FROM sale_integrations si
                JOIN sales s ON s.id = si.sale_id
               WHERE si.integration_id = $1 AND s.store_id = $2 AND si.external_id = ANY($3)`,
@@ -438,9 +508,21 @@ export class SaleService {
             duplicates++;
             problems.push({ row: l.row, status: 'duplicate', reason: 'unchanged', warnings: l.warnings });
             continue;
+          } else if (before.edited) {
+            // Corrected by hand in FoodiHub: the correction wins over the file
+            duplicates++;
+            problems.push({ row: l.row, status: 'duplicate', reason: 'edited_manually', warnings: l.warnings });
+            continue;
+          } else if (before.has_items && before.status === 'cancelled' && order.status !== 'cancelled') {
+            // Reopening would take the items' stock again, which may be short: left to be done by hand
+            duplicates++;
+            problems.push({ row: l.row, status: 'duplicate', reason: 'reopened_with_items', warnings: l.warnings });
+            continue;
           } else {
             if ((before.status_raw ?? '') !== order.statusRaw) l.warnings.push(`status_changed:${before.status_raw ?? ''}->${order.statusRaw}`);
-            toUpdate.push({ line: l, saleId: before.sale_id, integrationRowId: before.si_id });
+            const givesStockBack = before.has_items && before.status !== 'cancelled' && order.status === 'cancelled';
+            if (givesStockBack) l.warnings.push('stock_returned');
+            toUpdate.push({ line: l, saleId: before.sale_id, integrationRowId: before.si_id, givesStockBack });
           }
           if (l.warnings.length > 0) {
             withWarnings++;
@@ -478,7 +560,7 @@ export class SaleService {
         await insertChunks(m, SaleModel, saleRows);
         await insertChunks(m, SaleIntegrationModel, integrationRows);
 
-        for (const { line, saleId, integrationRowId } of toUpdate) {
+        for (const { line, saleId, integrationRowId, givesStockBack } of toUpdate) {
           const o = line.data!;
           const touched = await m.query(
             `UPDATE sales
@@ -496,6 +578,8 @@ export class SaleService {
             vanished.add(line.row);
             continue;
           }
+          // Items added by hand took stock; the order was cancelled on aiqfome, so it goes back
+          if (givesStockBack) await this.giveStockBack(m, storeId, await this.itemStockLines(m, saleId));
           const money = this.aiqfomeMoney(o);
           await m.query(
             `UPDATE sale_integrations
@@ -539,7 +623,229 @@ export class SaleService {
     };
   }
 
-  /** Orders imported from the aiqfome file follow the file: a change made here would be undone by the next import. */
+  // ==================== aiqfome orders: corrections by hand ====================
+
+  /**
+   * Corrects an order imported from the aiqfome file (status, payment, service type, values, notes). The order is marked
+   * as edited, and the next import of the file leaves it alone. Total = subtotal + delivery; net = total - commission.
+   * If the order has items, cancelling gives their stock back and reopening a cancelled order takes it again.
+   */
+  async editAiqfomeOrder(id: string, storeId: string, data: UpdateAiqfomeOrderRequest): Promise<SaleResponse> {
+    const input = data ?? {};
+    if (input.status !== undefined && !AIQFOME_EDIT_STATUSES.includes(input.status)) {
+      throw new Error(`status must be one of: ${AIQFOME_EDIT_STATUSES.join(', ')}`);
+    }
+    if (input.payment_method !== undefined && !SALE_PAYMENT_METHODS.includes(input.payment_method)) {
+      throw new Error(`payment_method must be one of: ${SALE_PAYMENT_METHODS.join(', ')}`);
+    }
+    if (input.delivery_type !== undefined && input.delivery_type !== 'delivery' && input.delivery_type !== 'takeout') {
+      throw new Error('delivery_type must be one of: delivery, takeout');
+    }
+    for (const key of ['subtotal', 'delivery_fee', 'platform_fee'] as const) {
+      const v = input[key];
+      if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > MAX_ORDER_AMOUNT)) {
+        throw new Error(`${key} must be a number between 0 and ${MAX_ORDER_AMOUNT}`);
+      }
+    }
+    if (input.notes !== undefined && input.notes !== null && typeof input.notes !== 'string') throw new Error('notes must be text');
+
+    const ds = await createDataSource();
+    await ds.transaction(async (m) => {
+      const order = await this.lockAiqfomeOrder(m, id, storeId);
+
+      const status = input.status ?? order.status;
+      const subtotal = input.subtotal !== undefined ? round2(input.subtotal) : Number(order.subtotal);
+      const deliveryFee = input.delivery_fee !== undefined ? round2(input.delivery_fee) : Number(order.delivery_fee);
+      const fee = input.platform_fee !== undefined ? round2(input.platform_fee) : money(order.platform_fee);
+      const total = round2(subtotal + deliveryFee);
+      const net = fee === null ? money(order.net_amount) : round2(total - fee);
+      const moneyChanged = subtotal !== Number(order.subtotal) || deliveryFee !== Number(order.delivery_fee) || fee !== money(order.platform_fee);
+      const rate = moneyChanged && fee !== null && total > 0 ? round2((fee / total) * 100) : money(order.platform_fee_rate);
+      const paymentStatus = status === 'delivered' ? 'paid' : status === 'cancelled' ? 'cancelled' : 'pending';
+      const next = {
+        status,
+        payment_method: input.payment_method ?? order.payment_method,
+        delivery_type: input.delivery_type ?? order.delivery_type,
+        notes: input.notes !== undefined ? input.notes?.trim() || null : order.notes ?? null,
+      };
+      const changed =
+        moneyChanged ||
+        next.status !== order.status ||
+        next.payment_method !== order.payment_method ||
+        next.delivery_type !== order.delivery_type ||
+        next.notes !== (order.notes ?? null);
+      if (!changed) return;
+
+      // Items took stock: it follows the order in and out of "cancelled"
+      const wasCancelled = order.status === 'cancelled';
+      if (wasCancelled !== (status === 'cancelled')) {
+        const lines = await this.itemStockLines(m, id);
+        if (status === 'cancelled') await this.giveStockBack(m, storeId, lines);
+        else await this.takeStock(m, storeId, lines);
+      }
+
+      await m.query(
+        `UPDATE sales
+            SET status = $3, payment_status = $4, payment_method = $5, delivery_type = $6, subtotal = $7, delivery_fee = $8,
+                total_amount = $9, notes = $10,
+                paid_at = CASE WHEN $11::boolean THEN COALESCE(paid_at, sale_date) ELSE paid_at END,
+                updated_at = NOW()
+          WHERE id = $1 AND store_id = $2`,
+        [id, storeId, status, paymentStatus, next.payment_method, next.delivery_type, subtotal, deliveryFee, total, next.notes, paymentStatus === 'paid']
+      );
+      await m.query(
+        `UPDATE sale_integrations
+            SET platform_fee = $2, platform_fee_rate = $3, net_amount = $4, sync_status = $5, edited_at = NOW()
+          WHERE id = $1`,
+        [order.si_id, fee, rate, net, status === 'cancelled' ? 'cancelled' : 'synced']
+      );
+    });
+    return this.getSale(id, storeId);
+  }
+
+  /**
+   * Sets the products of an aiqfome order (the file does not carry them). Replaces the current items: their stock goes
+   * back and the new items take stock, like a sale at the counter. A product (and size) that was already in the order
+   * keeps the name and unit price saved back then; only products added now take the catalog price. Less an optional
+   * discount_percent per item (aiqfome promotions); the order total stays the aiqfome one. Not for cancelled orders.
+   */
+  async setAiqfomeItems(id: string, storeId: string, items: CreateSaleItemRequest[]): Promise<SaleResponse> {
+    if (!Array.isArray(items)) throw new Error('items must be a list');
+    if (items.length > MAX_ORDER_ITEMS) throw new Error(`An order can have at most ${MAX_ORDER_ITEMS} items`);
+    const q = await this.ensureQueries();
+
+    const wanted: { item: CreateSaleItemRequest; product: { id: string; name: string; price: number; active: boolean }; discount: number }[] = [];
+    for (const item of items) {
+      if (!item || typeof item.product_id !== 'string') throw new Error('Each item needs a product_id');
+      if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new Error('Item quantity must be a positive integer');
+      const discount = item.discount_percent ?? 0;
+      if (typeof discount !== 'number' || !Number.isFinite(discount) || discount < 0 || discount > 100) {
+        throw new Error('discount_percent must be a number between 0 and 100');
+      }
+      const product = await q.findProductById(item.product_id, storeId);
+      if (!product) throw new Error('Product not found');
+      if (item.product_size_id) {
+        const size = await q.findProductSize(item.product_size_id, product.id, storeId);
+        if (!size) throw new Error('Product size not found');
+      }
+      wanted.push({ item, product, discount });
+    }
+
+    const ds = await createDataSource();
+    await ds.transaction(async (m) => {
+      const order = await this.lockAiqfomeOrder(m, id, storeId);
+      if (order.status === 'cancelled') throw new Error('Cancelled sales cannot be changed');
+
+      // Snapshot of what the order already had: a later catalog price change must not reprice it
+      const saved: { product_id: string; product_size_id: string | null; product_name: string; unit_price: string }[] =
+        await m.query('SELECT product_id, product_size_id, product_name, unit_price FROM sale_items WHERE sale_id = $1', [id]);
+      const keyOf = (productId: string, sizeId?: string | null) => `${productId}|${sizeId || ''}`;
+      const before = new Map(saved.map((r) => [keyOf(r.product_id, r.product_size_id), r]));
+
+      const rows: Partial<SaleItemModel>[] = wanted.map(({ item, product, discount }) => {
+        const old = before.get(keyOf(product.id, item.product_size_id));
+        // a product deactivated after it went into the order can stay; it just cannot be added now
+        if (!old && !product.active) throw new Error(`Product "${product.name}" is inactive`);
+        const unit = old ? Number(old.unit_price) : Number(product.price);
+        return {
+          product_id: product.id,
+          product_size_id: item.product_size_id || undefined,
+          product_name: old ? old.product_name : product.name,
+          quantity: item.quantity,
+          unit_price: unit,
+          discount_percent: round2(discount),
+          total_price: round2(unit * item.quantity * (1 - round2(discount) / 100)),
+          notes: typeof item.notes === 'string' && item.notes.trim() ? item.notes.trim() : undefined,
+        };
+      });
+
+      // Back first, then take: keeping a product in the list must not fail for lack of stock
+      await this.giveStockBack(m, storeId, await this.itemStockLines(m, id));
+      await m.query('DELETE FROM sale_items WHERE sale_id = $1', [id]);
+      if (rows.length > 0) {
+        await m.save(SaleItemModel, m.create(SaleItemModel, rows.map((r) => ({ ...r, sale_id: id }))));
+        await this.takeStock(m, storeId, rows.map((r) => ({ product_id: r.product_id!, quantity: Number(r.quantity) })));
+      }
+      await m.query('UPDATE sales SET updated_at = NOW() WHERE id = $1 AND store_id = $2', [id, storeId]);
+    });
+    return this.getSale(id, storeId);
+  }
+
+  /** Links an aiqfome order to a customer of the store (null unlinks). The file only has the first name. */
+  async setAiqfomeCustomer(id: string, storeId: string, customerId: string | null): Promise<SaleResponse> {
+    if (customerId !== null && typeof customerId !== 'string') throw new Error('customer_id must be an id or null');
+    const q = await this.ensureQueries();
+    if (customerId) {
+      const customer = await q.findCustomerById(customerId, storeId);
+      if (!customer) throw new Error('Customer not found');
+    }
+    const ds = await createDataSource();
+    await ds.transaction(async (m) => {
+      await this.lockAiqfomeOrder(m, id, storeId);
+      await m.query('UPDATE sales SET customer_id = $3, updated_at = NOW() WHERE id = $1 AND store_id = $2', [id, storeId, customerId]);
+    });
+    return this.getSale(id, storeId);
+  }
+
+  /**
+   * Loads and locks an order imported from the aiqfome file. Takes the import lock of its integration first, so a
+   * correction never interleaves with an import of the file.
+   */
+  private async lockAiqfomeOrder(m: EntityManager, id: string, storeId: string): Promise<LockedAiqfomeOrder> {
+    if (!UUID.test(String(id))) throw new Error('Sale not found');
+    const found = await m.query(
+      `SELECT si.integration_id, (s.import_batch_id IS NOT NULL AND si.origin = 'aiqfome' AND si.origin_data->>'source' = 'aiqfome_csv') AS from_file
+         FROM sales s LEFT JOIN sale_integrations si ON si.sale_id = s.id
+        WHERE s.id = $1 AND s.store_id = $2`,
+      [id, storeId]
+    );
+    if (found.length === 0) throw new Error('Sale not found');
+    if (!found[0].from_file) throw new Error('Only orders imported from the aiqfome file can be changed here');
+
+    await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`aiqfome-import:${found[0].integration_id}`]);
+    const rows = await m.query(
+      `SELECT s.status, s.payment_method, s.delivery_type, s.subtotal, s.delivery_fee, s.notes,
+              si.id AS si_id, si.platform_fee, si.platform_fee_rate, si.net_amount
+         FROM sales s JOIN sale_integrations si ON si.sale_id = s.id
+        WHERE s.id = $1 AND s.store_id = $2
+          FOR UPDATE OF s, si`,
+      [id, storeId]
+    );
+    // Removed between the two reads (an undo of its import)
+    if (rows.length === 0) throw new Error('Sale not found');
+    return rows[0];
+  }
+
+  private async itemStockLines(m: EntityManager, saleId: string): Promise<{ product_id: string; quantity: number; name: string }[]> {
+    const rows = await m.query(
+      'SELECT product_id, SUM(quantity)::int AS quantity, MAX(product_name) AS name FROM sale_items WHERE sale_id = $1 GROUP BY product_id',
+      [saleId]
+    );
+    return rows.map((r: { product_id: string; quantity: number; name: string }) => ({ ...r, quantity: Number(r.quantity) }));
+  }
+
+  private async giveStockBack(m: EntityManager, storeId: string, lines: { product_id: string; quantity: number }[]): Promise<void> {
+    for (const l of lines) {
+      await m.query('UPDATE products SET amount = amount + $1, updated_at = NOW() WHERE id = $2 AND store_id = $3', [l.quantity, l.product_id, storeId]);
+    }
+  }
+
+  /** Takes stock atomically; one product short fails the whole change (the transaction rolls back). */
+  private async takeStock(m: EntityManager, storeId: string, lines: { product_id: string; quantity: number; name?: string }[]): Promise<void> {
+    for (const l of lines) {
+      const result = await m.query(
+        'UPDATE products SET amount = amount - $1, updated_at = NOW() WHERE id = $2 AND store_id = $3 AND amount >= $1 RETURNING name',
+        [l.quantity, l.product_id, storeId]
+      );
+      const rows = Array.isArray(result[0]) ? result[0] : result;
+      if (rows.length === 0) {
+        const [p] = await m.query('SELECT name FROM products WHERE id = $1 AND store_id = $2', [l.product_id, storeId]);
+        throw new Error(`Insufficient stock for product "${p?.name ?? l.name ?? l.product_id}"`);
+      }
+    }
+  }
+
+  /** Orders imported from the aiqfome file are corrected through editAiqfomeOrder, which marks them for the next import. */
   private assertNotFromAiqfomeFile(sale: SaleModel): void {
     const integration = (sale.integrations as SaleIntegrationModel[] | undefined)?.[0];
     if (integration?.origin === 'aiqfome' && (integration.origin_data as { source?: string } | undefined)?.source === 'aiqfome_csv') {
@@ -581,6 +887,7 @@ export class SaleService {
       product_name: i.product_name,
       quantity: Number(i.quantity),
       unit_price: Number(i.unit_price),
+      discount_percent: Number(i.discount_percent ?? 0),
       total_price: Number(i.total_price),
       notes: i.notes,
     };
@@ -604,6 +911,7 @@ export class SaleService {
       platform_fee: money(i.platform_fee),
       net_amount: money(i.net_amount),
       paid_online: i.paid_online ?? null,
+      edited_at: i.edited_at ?? null,
     };
   }
 

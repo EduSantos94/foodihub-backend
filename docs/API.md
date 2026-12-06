@@ -324,11 +324,36 @@ Precisa de uma integração `aiqfome` ativa (senão **404** `Active aiqfome inte
 ```
 
 - Pedido novo é criado; pedido já importado que mudou é **atualizado**; pedido igual conta em `unchanged` (e em `duplicates`, com `reason: "unchanged"`). Pedido repetido no mesmo arquivo: `reason: "repeated_in_file"`. Número que já pertence a uma venda lançada no FoodiHub (não importada): `reason: "exists_not_imported"`, a venda não é tocada. Pedido desfeito durante a importação: `reason: "removed_meanwhile"`.
-- Pedidos importados do arquivo não aceitam `PUT /api/sales/:id` nem `POST /api/sales/:id/cancel` (400): só uma nova importação os altera.
+- Pedidos importados do arquivo não aceitam `PUT /api/sales/:id` nem `POST /api/sales/:id/cancel` (400): são alterados pelas rotas de correção abaixo. Pedido corrigido à mão: `reason: "edited_manually"` (não é alterado). Pedido com itens que o arquivo reabre: `reason: "reopened_with_items"` (não é alterado). Aviso `stock_returned`: o arquivo cancelou um pedido com itens e o estoque deles volta.
 - `POST /api/sales` com `integration.external_id` já usado na mesma integração responde 400 `external_id already used for this integration`.
 - Erros por linha: `order_number_missing`, `order_number_invalid`, `date_missing`, `date_invalid`, `status_missing`, `amount_missing`, `amount_invalid`, `amount_negative`, `amount_too_large`.
 - Avisos: `status_unknown`, `service_type_unknown`, `payment_method_missing`, `date_without_time`, `base_mismatch`, `net_mismatch`, `paid_mismatch`, `amount_invalid` (valor opcional ignorado), `several_stores`, `truncated`, `status_changed:<antes>-><depois>`.
 - Não cria itens, não mexe no estoque, não cria clientes e não dispara webhooks. Regras completas em `docs/FOODIHUB_CONTEXT.md`.
+
+### Corrigir um pedido do aiqfome, incluir itens e cliente
+
+Só para pedidos importados do arquivo (outros respondem 400 `Only orders imported from the aiqfome file can be changed here`). Todas `admin`/`manager` e respondem `200` com a venda atualizada.
+
+```http
+PUT /api/sales/:id/aiqfome
+{ "status": "cancelled", "payment_method": "pix", "delivery_type": "delivery", "subtotal": 25, "delivery_fee": 6, "platform_fee": 5, "notes": "..." }
+```
+
+Campos omitidos mantêm o valor. `status`: `pending`, `delivered` ou `cancelled`; `delivery_type`: `delivery` ou `takeout`; valores de 0 a 1.000.000. Recalcula total (subtotal + entrega), líquido (total − comissão) e o percentual, e marca `integration.edited_at`: a reimportação não altera mais o pedido. Cancelar devolve o estoque dos itens; reabrir baixa de novo (`Insufficient stock for product "X"`).
+
+```http
+PUT /api/sales/:id/items
+{ "items": [{ "product_id": "uuid", "quantity": 2, "discount_percent": 10 }] }
+```
+
+Substitui os itens (lista vazia remove todos). Um produto (e tamanho) que já estava no pedido mantém o nome e o `unit_price` gravados antes, mesmo que o cadastro tenha mudado ou o produto tenha sido desativado. Só os produtos novos no pedido usam o preço atual do cadastro, menos o `discount_percent` opcional de cada item (0 a 100, promoção do aiqfome): `total_price` = preço × quantidade − desconto. O total do pedido não muda. Os itens antigos devolvem o estoque e os novos baixam, tudo ou nada. Pedido cancelado: 400 `Cancelled sales cannot be changed`. No máximo 100 itens.
+
+```http
+PUT /api/sales/:id/customer
+{ "customer_id": "uuid" }      // null desvincula
+```
+
+Cliente de outra loja: 404 `Customer not found`.
 
 ### Desfazer uma importação
 
@@ -337,7 +362,47 @@ DELETE /api/sales/import-history/:batchId
 Authorization: Bearer <token>          (admin ou manager)
 ```
 
-Remove os pedidos **criados** pelo lote (`batch_id`). Pedidos atualizados por ele não voltam ao estado anterior.
+Remove os pedidos **criados** pelo lote (`batch_id`) e devolve o estoque dos itens incluídos à mão neles. Pedidos atualizados por ele não voltam ao estado anterior.
+
+---
+
+## 🔎 Busca nas listas de vendas e clientes
+
+### `GET /api/customers?search=`
+
+Além de `page` e `limit`, aceita `search`. Cada palavra precisa aparecer no nome, no sobrenome ou no e-mail, sem diferença de acentos ou de maiúsculas ("jose conceicao" encontra "José da Conceição"). Se a busca tiver 3 dígitos ou mais, também compara com o telefone. Com busca, a ordem é alfabética; sem busca, os mais recentes vêm primeiro.
+
+### `GET /api/sales?search=&customer_id=`
+
+- `search`: cada palavra precisa aparecer no número da venda, no nome do cliente vinculado, no nome do cliente no aiqfome ou no número do pedido aiqfome. Combina com `status`.
+- `customer_id`: só os pedidos desse cliente. Um id inválido dá 400, e o cliente de outra loja dá 404 `Customer not found`. Nesse caso a resposta traz também `summary`:
+
+```json
+"summary": { "orders": 12, "cancelled": 1, "total_spent": 480.5, "pending_amount": 40, "average_ticket": 40.04,
+             "first_order_at": "2025-03-02T15:00:00.000Z", "last_order_at": "2026-11-28T18:30:00.000Z" }
+```
+
+`orders`, `total_spent`, `average_ticket` e as datas não contam os cancelados. `pending_amount` soma os pedidos não cancelados com pagamento pendente.
+
+Cada venda da lista traz `customer_name`, o nome do cliente vinculado, ou `null` se ele foi removido. A ordem é `sale_date` decrescente, com o id como desempate, para a rolagem infinita não repetir nem pular vendas.
+
+## 💸 Retiradas (pró-labore)
+
+Dinheiro que os sócios tiram da loja (distribuição de lucro, despesas pessoais pagas pelo caixa), separado das compras. Todas as rotas exigem `admin` ou `manager`.
+
+```http
+GET    /api/withdrawals?page=1&limit=10&from=01/04/2026&to=30/04/2026   # lista + total_amount do período
+POST   /api/withdrawals        { "withdrawn_on": "14/04/2026", "description": "Distribuição de lucro", "category": "Empresa", "amount": 330, "notes": "..." }
+GET    /api/withdrawals/:id
+PUT    /api/withdrawals/:id    (campos parciais)
+DELETE /api/withdrawals/:id
+POST   /api/withdrawals/import { "rows": [{ "date", "description", "category", "amount", "notes" }], "dry_run": true, "default_date": "01/04/2026" }
+DELETE /api/withdrawals/import/:batchId
+```
+
+- `withdrawn_on` aceita `DD/MM/AAAA` ou `YYYY-MM-DD` e volta como `YYYY-MM-DD`; `amount` > 0; `description` obrigatória (na importação, a categoria serve de descrição se faltar).
+- A lista responde também `total_amount`, a soma do período filtrado (`from`/`to`).
+- Importação: linha sem data usa `default_date` (aviso `date_default`). Erros: `date_missing`, `date_invalid`, `description_missing`, `amount_missing`, `amount_invalid`, `amount_not_positive`, `amount_too_large`. Devolve `batch_id` para desfazer.
 
 ---
 

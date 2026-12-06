@@ -1,4 +1,5 @@
-import { Repository, EntityManager } from 'typeorm';
+import { Brackets, Repository, EntityManager } from 'typeorm';
+import { normalizeSql, searchWords } from '../../utils/search.js';
 import { SaleModel } from '../models/SaleModel.js';
 import { SaleItemModel } from '../models/SaleItemModel.js';
 import { SaleIntegrationModel } from '../models/SaleIntegrationModel.js';
@@ -85,22 +86,73 @@ export class SaleQueries {
     });
   }
 
+  /**
+   * Lists the store's sales, newest first. `search` matches the sale number, the linked customer's name,
+   * and the aiqfome order number or customer name (no accents/case).
+   */
   async findAllByStore(
     storeId: string,
     status: string | undefined,
     skip = 0,
-    take = 10
+    take = 10,
+    filters: { customerId?: string; search?: string } = {}
   ): Promise<[SaleModel[], number]> {
-    const where: any = { store_id: storeId };
-    if (status) where.status = status;
-
-    return this.saleRepository.findAndCount({
-      where,
-      relations: ['items', 'integrations'],
-      order: { sale_date: 'DESC' },
-      skip,
-      take,
+    const qb = this.saleRepository
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.items', 'items')
+      .leftJoinAndSelect('s.integrations', 'integrations')
+      .where('s.store_id = :storeId', { storeId });
+    if (status) qb.andWhere('s.status = :status', { status });
+    if (filters.customerId) qb.andWhere('s.customer_id = :customerId', { customerId: filters.customerId });
+    // every word must match one of: sale number, linked customer's name, aiqfome customer name or order number
+    searchWords(filters.search).forEach((term, i) => {
+      const p = `term${i}`;
+      qb.andWhere(
+        new Brackets((w) => {
+          w.where(`${normalizeSql("COALESCE(s.sale_number, '')")} LIKE :${p}`, { [p]: term })
+            .orWhere(
+              `EXISTS (SELECT 1 FROM customers c WHERE c.id = s.customer_id AND c.store_id = s.store_id
+                 AND ${normalizeSql("c.first_name || ' ' || COALESCE(c.last_name, '')")} LIKE :${p})`,
+              { [p]: term }
+            )
+            .orWhere(
+              `EXISTS (SELECT 1 FROM sale_integrations si WHERE si.sale_id = s.id
+                 AND (${normalizeSql("COALESCE(si.origin_data->>'customer_name', '')")} LIKE :${p}
+                   OR ${normalizeSql("COALESCE(si.external_order_number, '')")} LIKE :${p}
+                   OR ${normalizeSql("COALESCE(si.external_id, '')")} LIKE :${p}))`,
+              { [p]: term }
+            );
+        })
+      );
     });
+    // id breaks ties so that paging never repeats or skips a sale with the same date
+    return qb.orderBy('s.sale_date', 'DESC').addOrderBy('s.id', 'DESC').skip(skip).take(take).getManyAndCount();
+  }
+
+  /** First and last name of the given customers of the store, by id (soft-deleted ones included). */
+  async findCustomerNames(storeId: string, ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const rows: { id: string; name: string }[] = await this.saleRepository.query(
+      `SELECT id, TRIM(first_name || ' ' || COALESCE(last_name, '')) AS name
+         FROM customers WHERE store_id = $1 AND id = ANY($2::uuid[])`,
+      [storeId, ids]
+    );
+    return new Map(rows.map((r) => [r.id, r.name]));
+  }
+
+  /** Order totals of one customer: everything except cancelled orders counts as an order. */
+  async customerSummary(storeId: string, customerId: string) {
+    const [row] = await this.saleRepository.query(
+      `SELECT COUNT(*) FILTER (WHERE status <> 'cancelled')::int AS orders,
+              COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+              COALESCE(SUM(total_amount) FILTER (WHERE status <> 'cancelled'), 0) AS total_spent,
+              COALESCE(SUM(total_amount) FILTER (WHERE status <> 'cancelled' AND payment_status = 'pending'), 0) AS pending_amount,
+              MIN(sale_date) FILTER (WHERE status <> 'cancelled') AS first_order_at,
+              MAX(sale_date) FILTER (WHERE status <> 'cancelled') AS last_order_at
+         FROM sales WHERE store_id = $1 AND customer_id = $2`,
+      [storeId, customerId]
+    );
+    return row;
   }
 
   async updateSale(id: string, storeId: string, data: Partial<SaleModel>): Promise<SaleModel | null> {

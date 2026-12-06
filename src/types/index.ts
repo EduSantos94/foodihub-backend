@@ -466,6 +466,8 @@ export interface CreateSaleItemRequest {
   product_size_id?: string;
   quantity: number;
   notes?: string;
+  /** Only for items of an aiqfome order (PUT /api/sales/:id/items): percent off the catalog price, 0 to 100 */
+  discount_percent?: number;
 }
 
 export interface CreateSaleIntegrationRequest {
@@ -497,6 +499,17 @@ export interface UpdateSaleRequest {
   notes?: string;
 }
 
+/** Correction of an order imported from the aiqfome file. Omitted fields keep their value. */
+export interface UpdateAiqfomeOrderRequest {
+  status?: 'pending' | 'delivered' | 'cancelled';
+  payment_method?: SalePaymentMethod;
+  delivery_type?: 'delivery' | 'takeout';
+  subtotal?: number;
+  delivery_fee?: number;
+  platform_fee?: number;
+  notes?: string | null;
+}
+
 export interface SaleItemResponse {
   id: string;
   sale_id: string;
@@ -505,6 +518,8 @@ export interface SaleItemResponse {
   product_name?: string;
   quantity: number;
   unit_price: number;
+  /** Percent off (0 to 100); total_price already has it applied */
+  discount_percent: number;
   total_price: number;
   notes?: string;
 }
@@ -527,6 +542,8 @@ export interface SaleIntegrationResponse {
   platform_fee: number | null;
   net_amount: number | null;
   paid_online: boolean | null;
+  /** When the order was corrected by hand (aiqfome): re-importing the file no longer changes it */
+  edited_at: Date | null;
 }
 
 export interface SaleResponse {
@@ -550,8 +567,27 @@ export interface SaleResponse {
   created_by?: string;
   items?: SaleItemResponse[];
   integration?: SaleIntegrationResponse;
+  /** Only in lists: name of the linked customer (null when it was removed). */
+  customer_name?: string | null;
   created_at: Date;
   updated_at: Date;
+}
+
+export interface SaleListQuery extends PaginationQuery {
+  status?: SaleStatus;
+  customer_id?: string;
+  search?: string;
+}
+
+/** Orders of one customer; cancelled orders count only in `cancelled`. */
+export interface CustomerOrderSummary {
+  orders: number;
+  cancelled: number;
+  total_spent: number;
+  pending_amount: number;
+  average_ticket: number;
+  first_order_at: Date | null;
+  last_order_at: Date | null;
 }
 
 // ==================== Integration ====================
@@ -636,4 +672,32 @@ export interface WebhookEventResponse {
   last_attempt?: Date;
   next_retry?: Date;
   created_at: Date;
+}
+
+// ==================== Owner withdrawals (pró-labore) ====================
+
+export interface CreateWithdrawalRequest {
+  /** DD/MM/AAAA or YYYY-MM-DD */
+  withdrawn_on: string;
+  description: string;
+  category?: string | null;
+  amount: number;
+  notes?: string | null;
+}
+
+export type UpdateWithdrawalRequest = Partial<CreateWithdrawalRequest>;
+
+export interface WithdrawalResponse {
+  id: string;
+  store_id: string;
+  /** YYYY-MM-DD */
+  withdrawn_on: string;
+  description: string;
+  category: string | null;
+  amount: number;
+  notes: string | null;
+  import_batch_id: string | null;
+  created_by: string | null;
+  created_at: Date;
+  updated_at: Date;
 }

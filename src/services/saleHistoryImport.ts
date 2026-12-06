@@ -24,7 +24,7 @@ export interface SaleHistoryRow {
   notes?: string;
 }
 
-export type SaleMethod = 'cash' | 'credit_card' | 'debit_card' | 'pix' | 'bank_transfer';
+export type SaleMethod = 'cash' | 'credit_card' | 'debit_card' | 'pix' | 'bank_transfer' | 'other';
 export type SalePaymentStatus = 'pending' | 'paid' | 'cancelled';
 
 const METHOD: Record<SaleMethod, string[]> = {
@@ -33,11 +33,13 @@ const METHOD: Record<SaleMethod, string[]> = {
   debit_card: ['cartao de debito', 'debito'],
   pix: ['pix'],
   bank_transfer: ['transferencia', 'ted', 'doc', 'boleto', 'deposito'],
+  other: ['outro', 'outra', 'outros'],
 };
 
 const STATUS: Record<SalePaymentStatus, string[]> = {
-  paid: ['pago', 'paga', 'quitado', 'quitada', 'recebido', 'recebida', 'entregue', 'concluido', 'concluida', 'finalizado'],
-  pending: ['pendente', 'a receber', 'em aberto', 'aberto', 'aberta', 'fiado', 'devendo', 'nao pago', 'nao paga'],
+  // "entregue" (delivered) says nothing about the money: it is to receive, not paid
+  paid: ['pago', 'paga', 'quitado', 'quitada', 'recebido', 'recebida', 'concluido', 'concluida', 'finalizado'],
+  pending: ['pendente', 'a receber', 'em aberto', 'aberto', 'aberta', 'fiado', 'devendo', 'nao pago', 'nao paga', 'entregue'],
   cancelled: ['cancelado', 'cancelada', 'estornado', 'estornada'],
 };
 
@@ -68,6 +70,8 @@ export interface SaleLine {
   unitPrice?: number;
   subtotal: number;
   discount: number;
+  /** A negative "discount" in the sheet is an addition (delivery, card fee): it goes to the sale's tax */
+  surcharge: number;
   total: number;
   method: SaleMethod;
   paymentStatus: SalePaymentStatus;
@@ -104,10 +108,10 @@ export function prepareSaleLine(raw: SaleHistoryRow, ctx: SaleContext): Prepared
   const unitGiven = parse(raw.unit_price);
   const quantityGiven = parse(raw.quantity);
   if (subtotalGiven === null || totalGiven === null || unitGiven === null || (unitGiven ?? 0) < 0) return { warnings, error: 'total_invalid' };
-  if (discountGiven === null || (discountGiven ?? 0) < 0) {
-    warn('discount_invalid');
-  }
+  if (discountGiven === null) warn('discount_invalid');
   const discount = discountGiven && discountGiven > 0 ? round2(discountGiven) : 0;
+  // Sheets often write an addition (delivery fee, card fee) as a negative discount: total = subtotal + it
+  const surcharge = discountGiven && discountGiven < 0 ? round2(-discountGiven) : 0;
 
   // ---- product and quantity
   const productName = cleanName(raw.product);
@@ -137,9 +141,9 @@ export function prepareSaleLine(raw: SaleHistoryRow, ctx: SaleContext): Prepared
     } else return { warnings, error: 'total_invalid' };
   }
 
-  const subtotal = subtotalGiven ?? (unitPrice !== undefined && quantity !== undefined ? round2(unitPrice * quantity) : totalGiven !== undefined ? round2((totalGiven ?? 0) + discount) : undefined);
+  const subtotal = subtotalGiven ?? (unitPrice !== undefined && quantity !== undefined ? round2(unitPrice * quantity) : totalGiven !== undefined ? round2((totalGiven ?? 0) + discount - surcharge) : undefined);
   if (subtotal === undefined || subtotal < 0) return { warnings, error: 'total_invalid' };
-  const total = totalGiven ?? round2(subtotal - discount);
+  const total = totalGiven ?? round2(subtotal - discount + surcharge);
   if (total < 0) return { warnings, error: 'total_invalid' };
 
   // ---- customer
@@ -151,8 +155,8 @@ export function prepareSaleLine(raw: SaleHistoryRow, ctx: SaleContext): Prepared
     if (!customerId) warn('customer_not_found');
   }
 
-  // ---- payment
-  let method: SaleMethod = 'cash';
+  // ---- payment: an unknown or empty method (e.g. "Aiqfome", a marketplace) is "other", never assumed to be cash
+  let method: SaleMethod = 'other';
   if (text(raw.payment_method)) {
     const matched = matchSynonym(raw.payment_method, METHOD);
     if (matched) method = matched;
@@ -168,7 +172,7 @@ export function prepareSaleLine(raw: SaleHistoryRow, ctx: SaleContext): Prepared
     else warn('status_unknown');
   }
 
-  const line: SaleLine = { date, customerKey, subtotal: round2(subtotal), discount, total: round2(total), method, paymentStatus };
+  const line: SaleLine = { date, customerKey, subtotal: round2(subtotal), discount, surcharge, total: round2(total), method, paymentStatus };
   if (customerId) line.customerId = customerId;
   if (productName) {
     line.productName = limitText(productName, 255, () => warn('truncated'));
@@ -199,6 +203,7 @@ export interface SaleRecord {
   customerKey: string;
   subtotal: number;
   discount: number;
+  surcharge: number;
   total: number;
   method: SaleMethod;
   paymentStatus: SalePaymentStatus;
@@ -226,6 +231,7 @@ export function buildSale(lines: SaleLine[]): SaleRecord {
     customerKey: first.customerKey,
     subtotal: round2(lines.reduce((s, l) => s + l.subtotal, 0)),
     discount: round2(lines.reduce((s, l) => s + l.discount, 0)),
+    surcharge: round2(lines.reduce((s, l) => s + (l.surcharge ?? 0), 0)),
     total: round2(lines.reduce((s, l) => s + l.total, 0)),
     method: first.method,
     paymentStatus: first.paymentStatus,

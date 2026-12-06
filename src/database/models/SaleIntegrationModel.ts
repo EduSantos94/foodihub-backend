@@ -66,6 +66,10 @@ export class SaleIntegrationModel {
   @Column('boolean', { nullable: true })
   paid_online?: boolean | null;
 
+  // Set when someone corrected the order by hand: the next file import no longer overwrites it
+  @Column('timestamp', { nullable: true })
+  edited_at?: Date | null;
+
   @ManyToOne('SaleModel', 'integrations', { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'sale_id' })
   sale?: any;

@@ -135,8 +135,25 @@ describe('sales history', () => {
   it('accepts the "Correção" line: no product, only an amount', () => {
     const { data, warnings } = prepareSaleLine({ date: '6/11/25', customer: 'Outros', subtotal: '$ 145.70', total: '$ 145.70', status: 'Pago', notes: 'Correção' }, ctx());
     expect(data?.productName).toBeUndefined();
-    expect(data).toMatchObject({ customerId: 'c-out', subtotal: 145.7, total: 145.7, method: 'cash', paymentStatus: 'paid' });
+    expect(data).toMatchObject({ customerId: 'c-out', subtotal: 145.7, total: 145.7, method: 'other', paymentStatus: 'paid' });
     expect(warnings).toEqual(['payment_method_missing']);
+  });
+
+  it('a negative discount is an addition (delivery, card fee): it becomes the surcharge, not a warning', () => {
+    const { data, warnings } = prepareSaleLine({ date: '1/3/26', customer: 'Ivonete', product: 'Cookie cocada', quantity: '3', unit_price: '15', subtotal: '45', discount: '-5', total: '50', payment_method: 'Pix', status: 'Pago' }, ctx());
+    expect(warnings).toEqual([]);
+    expect(data).toMatchObject({ subtotal: 45, discount: 0, surcharge: 5, total: 50 });
+  });
+
+  it('"Entregue" (delivered) is still to receive, not paid', () => {
+    expect(prepareSaleLine({ date: '1/9/26', customer: 'Ivonete', total: '15', payment_method: 'Pix', status: 'Entregue' }, ctx()).data?.paymentStatus).toBe('pending');
+    expect(prepareSaleLine({ date: '1/9/26', customer: 'Ivonete', total: '15', payment_method: 'Pix', status: 'Pagamento Pendente' }, ctx()).data?.paymentStatus).toBe('pending');
+  });
+
+  it('an unknown payment method (e.g. a marketplace) becomes "other", never cash', () => {
+    const { data, warnings } = prepareSaleLine({ date: '1/3/26', customer: 'Ivonete', product: 'Cookie cocada', quantity: '1', total: '12', payment_method: 'Aiqfome', status: 'Pago' }, ctx());
+    expect(data?.method).toBe('other');
+    expect(warnings).toContain('payment_method_unknown');
   });
 
   it('warns about unknown customers (they become counter sales) and unknown products (created inactive)', () => {
@@ -193,13 +210,16 @@ describe('sales history', () => {
 describe('history import services', () => {
   const inserted: { target: unknown; values: any[] }[] = [];
   const deleted: { target: unknown; where: string }[] = [];
+  const queries: { sql: string; params: unknown[] }[] = [];
   let existing: Map<unknown, any[]>;
 
   beforeEach(() => {
     inserted.length = 0;
     deleted.length = 0;
     existing = new Map();
+    queries.length = 0;
     const manager = {
+      query: async (sql: string, params: unknown[]) => (queries.push({ sql, params }), []),
       createQueryBuilder: () => {
         let target: unknown;
         let where = '';
@@ -313,6 +333,10 @@ describe('history import services', () => {
     expect(await new SaleService().undoSaleHistory('store-1', batch)).toEqual({ deleted_sales: 2, deleted_products: 2 });
     expect(await new PurchaseService().undoPurchaseHistory('store-1', batch)).toEqual({ deleted_purchases: 2, deleted_suppliers: 2 });
     expect(deleted.map((d) => d.where.includes('NOT EXISTS'))).toEqual([false, true, false, true]);
+    // stock of items added by hand to aiqfome orders goes back first, scoped to the store and the batch
+    expect(queries).toHaveLength(1);
+    expect(queries[0].sql).toContain('UPDATE products');
+    expect(queries[0].params).toEqual(['store-1', batch]);
     await expect(new SaleService().undoSaleHistory('store-1', 'x; drop table sales')).rejects.toThrow('Invalid batch id');
     await expect(new PurchaseService().undoPurchaseHistory('store-1', '../etc')).rejects.toThrow('Invalid batch id');
   });

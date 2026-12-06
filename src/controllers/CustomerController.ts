@@ -68,9 +68,10 @@ export class CustomerController {
   async listCustomers(req: Request, res: Response): Promise<void> {
     try {
       const storeId = (req as any).user.store_id;
-      const query: PaginationQuery = {
+      const query: PaginationQuery & { search?: string } = {
         page: req.query.page ? parseInt(req.query.page as string) : 1,
         limit: req.query.limit ? parseInt(req.query.limit as string) : 10,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
       };
 
       const customers = await this.customerService.listCustomers(storeId, query);

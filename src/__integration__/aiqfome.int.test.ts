@@ -190,4 +190,161 @@ describe.skipIf(!RUN)('aiqfome orders import (real database)', () => {
     expect(await salesOf(otherStoreId)).toHaveLength(1);
     expect(otherIntegrationId).toBeTruthy();
   });
+
+  // ==================== corrections by hand ====================
+
+  const idOf = async (storeId: string, number: string): Promise<string> =>
+    (await t.ds.query('SELECT id FROM sales WHERE store_id = $1 AND sale_number = $2', [storeId, number]))[0].id;
+  const stockOf = async (id: string): Promise<number> => (await t.ds.query('SELECT amount FROM products WHERE id = $1', [id]))[0].amount;
+
+  it('a correction by hand recomputes total and net, and the next import leaves the order alone', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    const edited = await sales.editAiqfomeOrder(id, t.storeId, { subtotal: 25, platform_fee: 5, payment_method: 'credit_card', notes: ' sem açúcar ' });
+    expect(edited).toMatchObject({ subtotal: 25, delivery_fee: 6, total_amount: 31, payment_method: 'credit_card', notes: 'sem açúcar' });
+    expect(edited.integration).toMatchObject({ platform_fee: 5, net_amount: 26, platform_fee_rate: 16.13 });
+    expect(edited.integration!.edited_at).toBeTruthy();
+
+    const r = await sales.importAiqfomeOrders(t.storeId, [{ ...A, status: 'cancelado' }]);
+    expect(r).toMatchObject({ created: 0, updated: 0, duplicates: 1 });
+    expect(r.problems[0].reason).toBe('edited_manually');
+    expect((await sales.getSale(id, t.storeId)).status).toBe('delivered');
+  });
+
+  it('saving the same values does not mark the order as edited', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    const same = await sales.editAiqfomeOrder(id, t.storeId, { subtotal: 21, delivery_fee: 6, platform_fee: 4.05, status: 'delivered' });
+    expect(same.integration!.edited_at).toBeNull();
+  });
+
+  it('items take stock at catalog prices, replacing gives the old ones back, and the aiqfome total stays', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    const withItems = await sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 2 }]);
+    expect(withItems.items).toHaveLength(1);
+    expect(withItems.items![0]).toMatchObject({ product_name: 'Bolo', quantity: 2, unit_price: 10, total_price: 20 });
+    expect(withItems.total_amount).toBe(27);
+    expect(withItems.integration!.edited_at).toBeNull(); // items are not something the file carries
+    expect(await stockOf(productId)).toBe(3);
+
+    await sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 5 }]); // 3 + 2 back = 5
+    expect(await stockOf(productId)).toBe(0);
+    await expect(sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 6 }])).rejects.toThrow('Insufficient stock for product "Bolo"');
+    expect(await stockOf(productId)).toBe(0); // rolled back
+    expect((await sales.getSale(id, t.storeId)).items![0].quantity).toBe(5);
+
+    await sales.setAiqfomeItems(id, t.storeId, []);
+    expect(await stockOf(productId)).toBe(5);
+  });
+
+  it('saving the items again keeps the price of products already in the order; only new products take the new price', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    await sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 1 }]);
+    const brigadeiro = (await t.ds.query("INSERT INTO products(store_id, name, price, amount) VALUES ($1, 'Brigadeiro', 2, 10) RETURNING id", [t.storeId]))[0].id;
+    await t.ds.query("UPDATE products SET price = 15, name = 'Bolo grande', active = false WHERE id = $1", [productId]);
+    await t.ds.query('UPDATE products SET price = 3 WHERE id = $1', [brigadeiro]);
+
+    const again = await sales.setAiqfomeItems(id, t.storeId, [
+      { product_id: productId, quantity: 2 },
+      { product_id: brigadeiro, quantity: 1 },
+    ]);
+    const byProduct = new Map(again.items!.map((i) => [i.product_id, i]));
+    // the snapshot (name and price of back then) stays, even with the product now inactive
+    expect(byProduct.get(productId)).toMatchObject({ product_name: 'Bolo', unit_price: 10, total_price: 20 });
+    expect(byProduct.get(brigadeiro)).toMatchObject({ product_name: 'Brigadeiro', unit_price: 3, total_price: 3 });
+
+    // once removed from the order, an inactive product cannot come back
+    await sales.setAiqfomeItems(id, t.storeId, [{ product_id: brigadeiro, quantity: 1 }]);
+    await expect(sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 1 }])).rejects.toThrow('is inactive');
+    await sales.setAiqfomeItems(id, t.storeId, []);
+  });
+
+  it('cancelling by hand gives the items stock back and reopening takes it again', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    await sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 2 }]);
+    const cancelled = await sales.editAiqfomeOrder(id, t.storeId, { status: 'cancelled' });
+    expect(cancelled).toMatchObject({ status: 'cancelled', payment_status: 'cancelled' });
+    expect(await stockOf(productId)).toBe(5);
+    await expect(sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 1 }])).rejects.toThrow('Cancelled sales cannot be changed');
+
+    await t.ds.query('UPDATE products SET amount = 1 WHERE id = $1', [productId]);
+    await expect(sales.editAiqfomeOrder(id, t.storeId, { status: 'delivered' })).rejects.toThrow('Insufficient stock');
+    await t.ds.query('UPDATE products SET amount = 5 WHERE id = $1', [productId]);
+    expect((await sales.editAiqfomeOrder(id, t.storeId, { status: 'delivered' })).payment_status).toBe('paid');
+    expect(await stockOf(productId)).toBe(3);
+  });
+
+  it('an order with items that the file cancels gives the stock back; one the file reopens is left to be done by hand', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    await sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 2 }]);
+
+    const cancelledA = { ...A, status: 'cancelado' };
+    const dry = await sales.importAiqfomeOrders(t.storeId, [cancelledA], { dry_run: true });
+    expect(dry.problems[0].warnings).toContain('stock_returned');
+    expect(await stockOf(productId)).toBe(3);
+
+    const r = await sales.importAiqfomeOrders(t.storeId, [cancelledA]);
+    expect(r.updated).toBe(1);
+    expect(await stockOf(productId)).toBe(5);
+
+    const reopened = await sales.importAiqfomeOrders(t.storeId, [A]);
+    expect(reopened).toMatchObject({ updated: 0, duplicates: 1 });
+    expect(reopened.problems[0].reason).toBe('reopened_with_items');
+    expect((await sales.getSale(id, t.storeId)).status).toBe('cancelled');
+    expect(await stockOf(productId)).toBe(5);
+  });
+
+  it('undoing the import gives back the stock of items added by hand', async () => {
+    const r = await sales.importAiqfomeOrders(t.storeId, [A, C]);
+    await sales.setAiqfomeItems(await idOf(t.storeId, '910000001'), t.storeId, [{ product_id: productId, quantity: 2 }]);
+    expect(await stockOf(productId)).toBe(3);
+    await sales.undoSaleHistory(t.storeId, r.batch_id!);
+    expect(await stockOf(productId)).toBe(5);
+    expect(await salesOf(t.storeId)).toEqual([]);
+  });
+
+  it('links a customer of the store, and only to orders of the aiqfome file', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    await sales.importAiqfomeOrders(otherStoreId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    const otherId = await idOf(otherStoreId, '910000001');
+    const [{ id: customerId }] = await t.ds.query("INSERT INTO customers(store_id, first_name) VALUES ($1, 'Fulano') RETURNING id", [t.storeId]);
+    const [{ id: foreignCustomer }] = await t.ds.query("INSERT INTO customers(store_id, first_name) VALUES ($1, 'Outro') RETURNING id", [otherStoreId]);
+
+    expect((await sales.setAiqfomeCustomer(id, t.storeId, customerId)).customer_id).toBe(customerId);
+    await expect(sales.setAiqfomeCustomer(id, t.storeId, foreignCustomer)).rejects.toThrow('Customer not found');
+    await expect(sales.setAiqfomeCustomer(otherId, t.storeId, customerId)).rejects.toThrow('Sale not found');
+    expect((await sales.setAiqfomeCustomer(id, t.storeId, null)).customer_id).toBeNull();
+
+    const typed = await sales.createSale(t.storeId, undefined, { items: [{ product_id: productId, quantity: 1 }] } as any);
+    await expect(sales.setAiqfomeCustomer(typed.id, t.storeId, customerId)).rejects.toThrow('Only orders imported from the aiqfome file');
+    await expect(sales.editAiqfomeOrder(typed.id, t.storeId, { status: 'delivered' })).rejects.toThrow('Only orders imported from the aiqfome file');
+    await expect(sales.setAiqfomeItems(otherId, t.storeId, [])).rejects.toThrow('Sale not found');
+    await t.ds.query('DELETE FROM customers WHERE store_id IN ($1, $2)', [t.storeId, otherStoreId]);
+  });
+
+  it('refuses bad corrections', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    await expect(sales.editAiqfomeOrder(id, t.storeId, { status: 'preparing' as any })).rejects.toThrow('status must be one of');
+    await expect(sales.editAiqfomeOrder(id, t.storeId, { subtotal: -1 })).rejects.toThrow('subtotal must be a number');
+    await expect(sales.editAiqfomeOrder(id, t.storeId, { payment_method: 'cheque' as any })).rejects.toThrow('payment_method must be one of');
+    await expect(sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 0 }])).rejects.toThrow('positive integer');
+    await expect(sales.editAiqfomeOrder('nao-e-uuid', t.storeId, {})).rejects.toThrow('Sale not found');
+  });
+
+  it('an item discount (aiqfome promotion) lowers the item total but keeps the catalog price and the stock', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    const saved = await sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 3, discount_percent: 30 }]);
+    expect(saved.items![0]).toMatchObject({ unit_price: 10, discount_percent: 30, total_price: 21, quantity: 3 });
+    expect(await stockOf(productId)).toBe(2);
+    await expect(sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 1, discount_percent: 101 }])).rejects.toThrow('discount_percent must be');
+    await expect(sales.setAiqfomeItems(id, t.storeId, [{ product_id: productId, quantity: 1, discount_percent: -5 }])).rejects.toThrow('discount_percent must be');
+    expect((await sales.getSale(id, t.storeId)).items![0].discount_percent).toBe(30);
+  });
 });

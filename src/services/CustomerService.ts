@@ -95,14 +95,14 @@ export class CustomerService {
 
   async listCustomers(
     storeId: string,
-    query: PaginationQuery
+    query: PaginationQuery & { search?: string }
   ): Promise<PaginatedResponse<CustomerResponse>> {
     const q = await this.ensureQueries();
     const page = query.page || 1;
     const limit = query.limit || 10;
     const skip = (page - 1) * limit;
 
-    const [customers, total] = await q.findAllByStore(storeId, false, skip, limit);
+    const [customers, total] = await q.findAllByStore(storeId, false, skip, limit, query.search);
 
     return {
       data: customers.map((c) => this.mapCustomer(c)),

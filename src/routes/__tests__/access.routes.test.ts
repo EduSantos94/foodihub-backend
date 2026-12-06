@@ -12,6 +12,7 @@ import { supplyRoutes } from '../supply.routes.js';
 import productRoutes from '../product.routes.js';
 import { purchaseRoutes } from '../purchase.routes.js';
 import { saleRoutes } from '../sale.routes.js';
+import { withdrawalRoutes } from '../withdrawal.routes.js';
 
 // Reads the middleware chain of each route, so a route that loses its guard fails here
 type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: { name: string; handle: Function }[] } };
@@ -120,6 +121,22 @@ describe('route guards', () => {
     const chain = routeInfo(saleRoutes, 'post', '/import-aiqfome');
     expect(chain.length).toBe(3); // role check + bigger json parser + handler
     expect(chain[1]).toBe('jsonParser');
+  });
+
+  it('sales: correcting an aiqfome order, its items and its customer need admin/manager', () => {
+    for (const path of ['/:id/aiqfome', '/:id/items', '/:id/customer']) {
+      expect(routeInfo(saleRoutes, 'put', path).length).toBe(2); // role check + handler
+    }
+  });
+
+  it('withdrawals (pró-labore): everything needs login and admin/manager; the import reads its own body', () => {
+    const [first, second] = (withdrawalRoutes as any).stack;
+    expect(first.name).toBe('authenticateToken');
+    expect(second.route).toBeUndefined(); // router-level role check, before any route
+    expect(second.name).not.toBe('jsonParser');
+    const imp = routeInfo(withdrawalRoutes, 'post', '/import');
+    expect(imp[0]).toBe('jsonParser');
+    expect(IMPORT_PATH.test('/api/withdrawals/import')).toBe(true);
   });
 
   it('server: only the import routes skip the global 100kb body parser', () => {

@@ -19,7 +19,7 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 
 ---
 
-## 🗄️ Tabelas (migrations 001–022)
+## 🗄️ Tabelas (migrations 001–025)
 
 | Migration | Tabela | Observação |
 |-----------|--------|------------|
@@ -41,10 +41,13 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 | 019 | — | `users.is_platform_admin` (administrador do sistema; só alterável pelo banco/CLI) |
 | 020 | — | `customers.cpf` e `suppliers.cnpj` únicos **por loja** (índices parciais; antes eram únicos no sistema todo) |
 | 021 | — | `import_batch_id` em `sales`, `purchases`, `suppliers` e `products`: identifica o lote de uma importação por planilha, para desfazer |
+| 025 | `owner_withdrawals` | Retiradas dos sócios (pró-labore): data, descrição, categoria, valor; separadas das compras |
+| 024 | — | `sale_items.discount_percent` (0–100): desconto do item; `unit_price` continua o preço do cadastro e `total_price` já vem descontado |
+| 023 | — | `sale_integrations.edited_at`: pedido do aiqfome corrigido à mão (a reimportação não o altera) |
 | 022 | — | Pedidos do aiqfome: `sales.delivery_fee` (entra no total), forma de pagamento `other`, colunas de dinheiro da plataforma em `sale_integrations` (`customer_paid`, `service_fee`, `platform_discount`, `platform_fee_rate`, `platform_fee`, `net_amount`, `paid_online`) e `UNIQUE (integration_id, external_id)` |
 | 018 | views `vw_*` | Relatórios: `vw_sales_by_status`, `vw_top_products`, `vw_integration_status`, `vw_webhook_errors`, `vw_supplies_stock` |
 
-As migrations 001–022 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
+As migrations 001–025 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
 
 Padrões das migrations: ids `UUID`, status/tipos como `VARCHAR` + `CHECK` (sem `CREATE TYPE ENUM`), `IF NOT EXISTS` e constraints nomeadas.
 
@@ -80,6 +83,7 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 - Não há DELETE de venda: cancelar é o caminho.
 - Fluxo de `sales.status`: `pending → preparing → ready → delivered` (ou `cancelled`). Pagamento em `payment_status` (`pending | paid | cancelled`).
 - `sale_integrations` só existe para vendas vindas de plataformas externas; venda manual não precisa de registro lá (a coluna `integration_id` é obrigatória).
+- **Listas e histórico do cliente:** `GET /api/sales` e `GET /api/customers` aceitam `search`, palavra por palavra, sem diferença de acentos ou maiúsculas (`utils/search.ts`, `TRANSLATE` no SQL, sem a extensão `unaccent`). A lista de vendas devolve `customer_name`. `GET /api/sales?customer_id=` é o histórico do cliente, com `summary` (pedidos, total gasto e ticket médio sem cancelados, valor a receber, primeiro e último pedido). As telas de Vendas e Clientes carregam de 10 em 10 com rolagem infinita, e o nome do cliente abre o histórico.
 
 ### Integrações e webhooks
 
@@ -101,18 +105,38 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 ### Importação de pedidos do aiqfome (arquivo)
 
 - A loja exporta o **"relatório de pedidos"** no painel do aiqfome e importa o CSV em Vendas → "Importar pedidos do aiqfome" (`POST /api/sales/import-aiqfome`, só `admin`/`manager`). Só funciona com uma integração `aiqfome` **ativa** (`active = true`).
-- O arquivo tem **uma linha por pedido e não traz os produtos**: o pedido vira uma venda **sem itens**, que **não mexe no estoque** e **não dispara webhooks**. Clientes não são criados (o arquivo só traz o primeiro nome); o nome fica em `sale_integrations.origin_data.customer_name`.
+- O arquivo tem **uma linha por pedido e não traz os produtos**: o pedido vira uma venda **sem itens**, que **não mexe no estoque** e **não dispara webhooks**. Clientes não são criados (o arquivo só traz o primeiro nome); o nome fica em `sale_integrations.origin_data.customer_name`. Itens e cliente podem ser incluídos depois, à mão (abaixo).
 - **Valores:** `subtotal` = Subtotal dos Produtos, `delivery_fee` = Valor de entrega, `total_amount` = **Base de Cálculo** (produtos + entrega: o que a loja vendeu). A taxa de conveniência e o cupom pago pelo aiqfome não são da loja e ficam só em `sale_integrations` (`service_fee`, `platform_discount`), junto com o total pago pelo cliente (`customer_paid`), a comissão (`platform_fee_rate`, `platform_fee`) e o líquido (`net_amount` = base − comissão).
 - **Status:** `lido`/`entregue` → venda `delivered` e paga (inclusive dinheiro na entrega); `cancelado` → `cancelled`. Status desconhecido entra como `pending`, com aviso. **Atendimento:** `delivery` → entrega, `balcony` → retirada. **Pagamento:** débito, crédito, Pix e dinheiro são reconhecidos; o resto (Nubank, "Pagamento Online") vira `other`, com o texto original guardado.
 - **Pedido cancelado continua sendo uma venda** (`cancelled`, total 0), porque o aiqfome ainda cobra a comissão: o líquido fica **negativo**. O faturamento (`total_amount`) soma só os não cancelados; **comissão e líquido somam todos**, inclusive os cancelados.
-- **Reimportar atualiza:** o pedido é identificado pelo número (`UNIQUE (integration_id, external_id)`). Pedido novo é criado; pedido que mudou no arquivo (ex.: foi cancelado depois) tem status e valores atualizados (data, lote e observações não mudam); pedido igual é contado como "sem mudança". O arquivo é a fonte da verdade desses pedidos: por isso eles **não podem ser alterados nem cancelados à mão** (`PUT`/`cancel` respondem 400). Uma venda lançada no FoodiHub com o mesmo número de pedido nunca é sobrescrita pelo arquivo (aparece como `exists_not_imported`). Importações da mesma loja rodam uma de cada vez (lock no banco).
-- **Desfazer:** `DELETE /api/sales/import-history/:batchId` remove os pedidos **criados** por aquela importação; atualizações não são revertidas.
+- **Reimportar atualiza:** o pedido é identificado pelo número (`UNIQUE (integration_id, external_id)`). Pedido novo é criado; pedido que mudou no arquivo (ex.: foi cancelado depois) tem status e valores atualizados (data, lote e observações não mudam); pedido igual é contado como "sem mudança". O arquivo é a fonte da verdade desses pedidos, **menos dos corrigidos à mão** (abaixo). As rotas comuns `PUT /api/sales/:id` e `cancel` não aceitam esses pedidos (400). Uma venda lançada no FoodiHub com o mesmo número de pedido nunca é sobrescrita pelo arquivo (aparece como `exists_not_imported`). Importações da mesma loja rodam uma de cada vez (lock no banco).
+- **Desfazer:** `DELETE /api/sales/import-history/:batchId` remove os pedidos **criados** por aquela importação (e devolve o estoque dos itens incluídos à mão neles); atualizações não são revertidas.
+
+#### Correções à mão de um pedido do aiqfome (só `admin`/`manager`)
+
+- **Corrigir** (`PUT /api/sales/:id/aiqfome`): status (`pending`, `delivered`, `cancelled`), forma de pagamento, atendimento, subtotal, entrega, comissão (R$) e observações. Total = subtotal + entrega; líquido = total − comissão; o percentual é recalculado. O pedido fica marcado (`sale_integrations.edited_at`) e **a correção vence o arquivo**: a reimportação não o altera mais (`reason: "edited_manually"`). Salvar os mesmos valores não marca.
+- **Itens** (`PUT /api/sales/:id/items`): a loja inclui à mão os produtos comprados (o relatório não traz). **Os itens baixam o estoque** (vínculo real com o produto), com preço do cadastro (um produto que **já estava** no pedido mantém o nome e o preço gravados antes: mudar o preço no cadastro só vale para o que é incluído depois) e um **desconto em % por item** opcional (`sale_items.discount_percent`, para promoções do aiqfome; `total_price` já vem descontado e a tela sugere o % que bate com o total do aiqfome); o total do pedido continua o do aiqfome (a tela mostra a diferença). A lista substitui a anterior: os itens antigos devolvem o estoque e os novos baixam, numa transação (faltou estoque → nada muda). Pedido cancelado não recebe itens. Incluir itens **não** marca o pedido como corrigido.
+- **Estoque segue o pedido:** cancelar (à mão ou pelo arquivo) devolve o estoque dos itens; reabrir à mão baixa de novo (falta de estoque recusa). Um pedido com itens que o **arquivo** reabre (cancelado → entregue) não é alterado (`reason: "reopened_with_items"`): a loja corrige à mão.
+- **Cliente** (`PUT /api/sales/:id/customer`): vincula um cliente da loja (`null` desvincula). A tela permite escolher um cliente ou cadastrar um novo a partir do nome do aiqfome.
+- As três operações pegam o mesmo lock da importação da integração, então nunca se intercalam com uma importação.
+- A opção **"Sincronizar estoque"** da integração (`integrations.config.sync_stock`) fica guardada para uma importação futura com itens; os itens incluídos à mão baixam o estoque sempre.
 - A data do arquivo é horário de Brasília e é gravada em UTC (+3 h).
 
 ### Testes
 
 - `npm test`: unitários (com mock), não precisam de banco.
 - `npm run test:integration`: roda contra o Postgres real (docker `db`, migrations aplicadas; usa `DB_HOST=localhost`). Cobre venda/estoque/cancelamento, compras e transação, criptografia, entrega/retry/limpeza de webhooks e as views. Cada teste cria uma loja temporária e a remove no final.
+
+### Retiradas (pró-labore)
+
+- `/api/withdrawals` (só `admin`/`manager`, tela "Retiradas (pró-labore)" no menu Financeiro): dinheiro que os sócios tiram da loja — distribuição de lucro e despesas pessoais pagas pelo caixa. **Não é compra**: fica fora de `purchases` para o custo dos produtos e o total de compras continuarem certos. O caixa de um período é vendas pagas − compras pagas − retiradas.
+- Importação por planilha (`POST /api/withdrawals/import`), com data padrão para linhas sem data e desfazer pelo `batch_id`.
+
+### Histórico de vendas por planilha: formas de pagamento, acréscimos e "Entregue"
+
+- Forma de pagamento desconhecida (ex.: "Aiqfome") ou vazia vira **`other`** (com aviso), nunca "dinheiro".
+- "Desconto" **negativo** na planilha é um **acréscimo** (entrega, taxa do cartão): vai para `sales.tax`, e total = subtotal − desconto + acréscimo.
+- Status "Entregue" é **a receber** (`payment_status = pending`, venda `delivered`): entregue não quer dizer pago.
 
 ### Limitações conhecidas
 

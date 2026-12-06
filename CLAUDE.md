@@ -75,7 +75,7 @@ Lists take `?page=&limit=` (default 1/10) and return `pagination: { page, limit,
 ## Migrations
 
 Plain, idempotent SQL in `src/database/migrations/NNN_description.sql`, applied in numeric order. Use the next free
-number (currently after `022`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
+number (currently after `025`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
 (**never** `CREATE TYPE … ENUM`), `IF NOT EXISTS`, named constraints, soft delete via `deleted_at` and/or `active`.
 When you add a table, also add its Model **and** register it in the entity lists of both `database/connection.ts` and `database/migrate.ts`.
 
@@ -87,7 +87,9 @@ When you add a table, also add its Model **and** register it in the entity lists
 - **Integrations** (`/api/integrations`) only store configuration and send/receive webhooks: there are no iFood/aiqfome
   API connectors. aiqfome orders come in by **file**: `POST /api/sales/import-aiqfome` (`SaleService.importAiqfomeOrders`,
   rules in `services/aiqfomeOrderImport.ts`) creates sales without items (no stock, no webhooks, no customers), keeps the
-  marketplace money in `sale_integrations`, and updates an order already imported. Rules in `docs/FOODIHUB_CONTEXT.md`.
+  marketplace money in `sale_integrations`, and updates an order already imported, unless it was corrected by hand
+  (`edited_at`). `PUT /api/sales/:id/aiqfome|items|customer` correct the order, add its products (these take stock) and
+  link a customer. Rules in `docs/FOODIHUB_CONTEXT.md`.
 - Redis is in compose but nothing in the code uses it yet. Rate limiting is in memory and per process.
 
 ## Tests

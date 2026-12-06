@@ -35,6 +35,10 @@ export class SaleItemModel {
   @Column('decimal', { precision: 12, scale: 2 })
   total_price: number;
 
+  // Percent off unit_price x quantity (e.g. an aiqfome promotion); total_price already has it applied
+  @Column('decimal', { precision: 5, scale: 2, default: 0 })
+  discount_percent: number;
+
   @Column('text', { nullable: true })
   notes?: string;
 

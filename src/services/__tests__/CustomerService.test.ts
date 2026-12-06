@@ -130,7 +130,16 @@ describe('CustomerService', () => {
 
       await service.listCustomers(mockStoreId, { page: 3, limit: 5 });
 
-      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(mockStoreId, false, 10, 5);
+      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(mockStoreId, false, 10, 5, undefined);
+    });
+
+    it('should pass the search on', async () => {
+      mockQueries.findAllByStore.mockResolvedValue([[], 0]);
+      (service as any).queries = mockQueries;
+
+      await service.listCustomers(mockStoreId, { page: 1, limit: 10, search: 'jose' });
+
+      expect(mockQueries.findAllByStore).toHaveBeenCalledWith(mockStoreId, false, 0, 10, 'jose');
     });
   });
 

@@ -6,6 +6,7 @@ import {
   UpdateProductRequest,
   CreateProductSizeRequest,
   UpdateProductSizeRequest,
+  SetRecipeRequest,
   PaginationQuery,
 } from '../types/index.js';
 
@@ -182,6 +183,26 @@ export class ProductController {
         success: true,
         message: 'Size deleted successfully',
       });
+    } catch (error) {
+      this.handleError(error, res);
+    }
+  }
+
+  // ==================== Recipe ("ficha técnica") ====================
+
+  async getRecipe(req: Request, res: Response): Promise<void> {
+    try {
+      const recipe = await this.productService.getRecipe(req.params.id, (req as any).user.store_id);
+      res.json({ success: true, data: recipe });
+    } catch (error) {
+      this.handleError(error, res);
+    }
+  }
+
+  async setRecipe(req: Request, res: Response): Promise<void> {
+    try {
+      const recipe = await this.productService.setRecipe(req.params.id, (req as any).user.store_id, req.body as SetRecipeRequest);
+      res.json({ success: true, data: recipe, message: 'Recipe saved successfully' });
     } catch (error) {
       this.handleError(error, res);
     }

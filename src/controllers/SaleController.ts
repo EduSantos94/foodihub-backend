@@ -1,8 +1,8 @@
 import { Request, Response } from 'express';
 import { SaleService } from '../services/SaleService.js';
+import { isUuid } from '../utils/uuid.js';
 import { CreateSaleRequest, UpdateSaleRequest, SaleListQuery, SaleStatus } from '../types/index.js';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SALE_STATUSES: SaleStatus[] = ['pending', 'preparing', 'ready', 'delivered', 'cancelled'];
 
 export class SaleController {
@@ -61,7 +61,7 @@ export class SaleController {
       }
 
       const customerId = typeof req.query.customer_id === 'string' ? req.query.customer_id : undefined;
-      if (customerId !== undefined && !UUID_RE.test(customerId)) {
+      if (customerId !== undefined && !isUuid(customerId)) {
         res.status(400).json({
           success: false,
           error: 'customer_id must be a valid id',

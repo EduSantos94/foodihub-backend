@@ -19,7 +19,7 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 
 ---
 
-## 🗄️ Tabelas (migrations 001–025)
+## 🗄️ Tabelas (migrations 001–026)
 
 | Migration | Tabela | Observação |
 |-----------|--------|------------|
@@ -42,12 +42,13 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 | 020 | — | `customers.cpf` e `suppliers.cnpj` únicos **por loja** (índices parciais; antes eram únicos no sistema todo) |
 | 021 | — | `import_batch_id` em `sales`, `purchases`, `suppliers` e `products`: identifica o lote de uma importação por planilha, para desfazer |
 | 025 | `owner_withdrawals` | Retiradas dos sócios (pró-labore): data, descrição, categoria, valor; separadas das compras |
+| 026 | `product_supplies` | Ficha técnica opcional (produto ↔ insumo + quantidade), `products.markup_percent` e `sale_items.unit_cost` (custo no momento da venda) |
 | 024 | — | `sale_items.discount_percent` (0–100): desconto do item; `unit_price` continua o preço do cadastro e `total_price` já vem descontado |
 | 023 | — | `sale_integrations.edited_at`: pedido do aiqfome corrigido à mão (a reimportação não o altera) |
 | 022 | — | Pedidos do aiqfome: `sales.delivery_fee` (entra no total), forma de pagamento `other`, colunas de dinheiro da plataforma em `sale_integrations` (`customer_paid`, `service_fee`, `platform_discount`, `platform_fee_rate`, `platform_fee`, `net_amount`, `paid_online`) e `UNIQUE (integration_id, external_id)` |
 | 018 | views `vw_*` | Relatórios: `vw_sales_by_status`, `vw_top_products`, `vw_integration_status`, `vw_webhook_errors`, `vw_supplies_stock` |
 
-As migrations 001–025 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
+As migrations 001–026 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
 
 Padrões das migrations: ids `UUID`, status/tipos como `VARCHAR` + `CHECK` (sem `CREATE TYPE ENUM`), `IF NOT EXISTS` e constraints nomeadas.
 
@@ -75,9 +76,18 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 - Ajuste manual: `PUT /supplies/:id` com `amount`.
 - Implementação: `PurchaseQueries.adjustSupplyStock` (filtra por `store_id`).
 
+### Ficha técnica e custo (`product_supplies`)
+
+- **Opcional:** o produto pode listar os insumos que leva e quanto, **na unidade do insumo** (a de compra). Sem ficha, nada muda.
+- **Custo do insumo = preço da última compra** dele (decisão da loja; não é média). Custo do produto = soma de quantidade × esse preço. Se algum insumo da ficha nunca foi comprado, o custo fica **vazio** (um custo parcial pareceria lucro).
+- **Snapshot:** cada venda grava em `sale_items.unit_cost` o custo daquela hora; uma compra nova a outro preço só vale para as vendas seguintes. Nos itens de um pedido do aiqfome, o produto que já estava no pedido mantém o custo gravado, como o preço.
+- **Preço sugerido:** `products.markup_percent` é o lucro desejado sobre o custo; a tela sugere preço = custo × (1 + % / 100) e só muda o preço se a pessoa aceitar.
+- A ficha **não baixa o estoque dos insumos** na venda (segunda etapa). Insumo numa ficha não pode ser excluído, só desativado.
+- Consultas em `database/queries/recipeQueries.ts` (usadas por produtos, insumos e vendas).
+
 ### Vendas (`sales` / `sale_items`)
 
-- `sale_items` guarda snapshot de `product_name` e `unit_price`; `quantity > 0`.
+- `sale_items` guarda snapshot de `product_name`, `unit_price` e `unit_cost` (custo da ficha técnica naquela hora); `quantity > 0`.
 - `POST /api/sales`: o preço vem do produto (snapshot em `sale_items`), nunca do cliente. Venda, itens, desconto de `products.amount` e `sale_integrations` rodam numa transação; sem saldo, a venda inteira é recusada (rollback).
 - `POST /api/sales/:id/cancel` (ou `PUT` com `status: cancelled`) devolve as quantidades ao estoque. Venda cancelada não pode mais ser alterada; venda `delivered` não pode ser cancelada.
 - Não há DELETE de venda: cancelar é o caminho.

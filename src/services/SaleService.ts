@@ -8,6 +8,8 @@ import { SaleQueries } from '../database/queries/SaleQueries.js';
 import { CustomerModel } from '../database/models/CustomerModel.js';
 import { ProductModel } from '../database/models/ProductModel.js';
 import { insertChunks } from '../database/queries/bulkInsert.js';
+import { findProductCosts } from '../database/queries/recipeQueries.js';
+import { isUuid } from '../utils/uuid.js';
 import { assertRows, ImportProblem, ImportResult, MAX_REPORTED_PROBLEMS, normalizeText, parseDate, runGroupedImport } from './importCommon.js';
 import { AiqfomeOrder, AiqfomeOrderRow, orderFingerprint, prepareAiqfomeOrder, StoredAiqfomeOrder, storedFingerprint, summarize } from './aiqfomeOrderImport.js';
 import { IntegrationModel } from '../database/models/IntegrationModel.js';
@@ -32,7 +34,6 @@ import {
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 /** NUMERIC columns arrive as text; NULL stays null. */
 const money = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AIQFOME_EDIT_STATUSES = ['pending', 'delivered', 'cancelled'] as const;
 const SALE_PAYMENT_METHODS: SalePaymentMethod[] = ['cash', 'credit_card', 'debit_card', 'pix', 'bank_transfer', 'other'];
 const MAX_ORDER_AMOUNT = 1_000_000;
@@ -113,6 +114,10 @@ export class SaleService {
         notes: item.notes,
       });
     }
+
+    // Cost snapshot: a later purchase at another price must not change the cost of this sale
+    const costs = await findProductCosts(await createDataSource(), storeId, items.map((i) => i.product_id!));
+    for (const i of items) i.unit_cost = costs.get(i.product_id!) ?? null;
 
     const subtotal = round2(items.reduce((sum, i) => sum + Number(i.total_price), 0));
     const total_amount = round2(subtotal - discount + tax);
@@ -386,7 +391,7 @@ export class SaleService {
 
   /** Removes everything one sales-history import created: its orders (and items), and the products it created that no other sale uses. */
   async undoSaleHistory(storeId: string, batchId: string): Promise<{ deleted_sales: number; deleted_products: number }> {
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) throw new Error('Invalid batch id');
+    if (!isUuid(batchId)) throw new Error('Invalid batch id');
     const ds = await createDataSource();
     const counts = await ds.transaction(async (manager) => {
       // aiqfome orders of the batch may have items added by hand, which took stock: give it back before removing them.
@@ -737,10 +742,11 @@ export class SaleService {
       if (order.status === 'cancelled') throw new Error('Cancelled sales cannot be changed');
 
       // Snapshot of what the order already had: a later catalog price change must not reprice it
-      const saved: { product_id: string; product_size_id: string | null; product_name: string; unit_price: string }[] =
-        await m.query('SELECT product_id, product_size_id, product_name, unit_price FROM sale_items WHERE sale_id = $1', [id]);
+      const saved: { product_id: string; product_size_id: string | null; product_name: string; unit_price: string; unit_cost: string | null }[] =
+        await m.query('SELECT product_id, product_size_id, product_name, unit_price, unit_cost FROM sale_items WHERE sale_id = $1', [id]);
       const keyOf = (productId: string, sizeId?: string | null) => `${productId}|${sizeId || ''}`;
       const before = new Map(saved.map((r) => [keyOf(r.product_id, r.product_size_id), r]));
+      const costs = await findProductCosts(m, storeId, wanted.map((w) => w.product.id));
 
       const rows: Partial<SaleItemModel>[] = wanted.map(({ item, product, discount }) => {
         const old = before.get(keyOf(product.id, item.product_size_id));
@@ -753,6 +759,7 @@ export class SaleService {
           product_name: old ? old.product_name : product.name,
           quantity: item.quantity,
           unit_price: unit,
+          unit_cost: old ? (old.unit_cost === null ? null : Number(old.unit_cost)) : costs.get(product.id) ?? null,
           discount_percent: round2(discount),
           total_price: round2(unit * item.quantity * (1 - round2(discount) / 100)),
           notes: typeof item.notes === 'string' && item.notes.trim() ? item.notes.trim() : undefined,
@@ -792,7 +799,7 @@ export class SaleService {
    * correction never interleaves with an import of the file.
    */
   private async lockAiqfomeOrder(m: EntityManager, id: string, storeId: string): Promise<LockedAiqfomeOrder> {
-    if (!UUID.test(String(id))) throw new Error('Sale not found');
+    if (!isUuid(id)) throw new Error('Sale not found');
     const found = await m.query(
       `SELECT si.integration_id, (s.import_batch_id IS NOT NULL AND si.origin = 'aiqfome' AND si.origin_data->>'source' = 'aiqfome_csv') AS from_file
          FROM sales s LEFT JOIN sale_integrations si ON si.sale_id = s.id
@@ -887,6 +894,7 @@ export class SaleService {
       product_name: i.product_name,
       quantity: Number(i.quantity),
       unit_price: Number(i.unit_price),
+      unit_cost: i.unit_cost == null ? null : Number(i.unit_cost),
       discount_percent: Number(i.discount_percent ?? 0),
       total_price: Number(i.total_price),
       notes: i.notes,

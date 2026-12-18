@@ -36,6 +36,10 @@ export class ProductModel {
   @Column('int', { default: 0 })
   amount: number;
 
+  // Profit wanted over the recipe cost, in percent (only suggests a price)
+  @Column('decimal', { precision: 7, scale: 2, nullable: true })
+  markup_percent?: number | null;
+
   @Column('uuid', { nullable: true })
   import_batch_id?: string;
 

@@ -6,6 +6,7 @@ import { createDataSource } from '../database/connection.js';
 import { pick } from '../utils/pick.js';
 import { SupplyModel } from '../database/models/SupplyModel.js';
 import { SupplyQueries } from '../database/queries/SupplyQueries.js';
+import { findSupplyCosts } from '../database/queries/recipeQueries.js';
 import {
   CreateSupplyRequest,
   UpdateSupplyRequest,
@@ -48,7 +49,7 @@ export class SupplyService {
     const q = await this.ensureQueries();
     const supply = await q.findSupplyById(id, storeId);
     if (!supply) throw new Error('Supply not found');
-    return this.mapSupply(supply);
+    return (await this.withCosts(storeId, [supply]))[0];
   }
 
   async listSupplies(
@@ -62,7 +63,7 @@ export class SupplyService {
 
     const [supplies, total] = await q.findAllByStore(storeId, false, skip, limit, query.search);
     return {
-      data: supplies.map((s) => this.mapSupply(s)),
+      data: await this.withCosts(storeId, supplies),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },
     };
   }
@@ -85,7 +86,21 @@ export class SupplyService {
     const q = await this.ensureQueries();
     const existing = await q.findSupplyById(id, storeId);
     if (!existing) throw new Error('Supply not found');
-    await q.deleteSupply(id, storeId);
+    try {
+      await q.deleteSupply(id, storeId);
+    } catch (err) {
+      // purchase_items and product_supplies keep a supply that was purchased or is in a recipe
+      if ((err as { driverError?: { code?: string } }).driverError?.code === '23503') {
+        throw new Error('Supply is used in purchases or product recipes; deactivate it instead');
+      }
+      throw err;
+    }
+  }
+
+  /** Maps supplies with the unit price of their last purchase (one query for the whole page). */
+  private async withCosts(storeId: string, supplies: SupplyModel[]): Promise<SupplyResponse[]> {
+    const costs = await findSupplyCosts(await createDataSource(), storeId, supplies.map((s) => s.id));
+    return supplies.map((s) => ({ ...this.mapSupply(s), last_cost: costs.get(s.id) ?? null }));
   }
 
   /**
@@ -119,6 +134,7 @@ export class SupplyService {
       amount: Number(s.amount ?? 0),
       description: s.description,
       active: s.active,
+      last_cost: null,
       created_at: s.created_at,
       updated_at: s.updated_at,
     };

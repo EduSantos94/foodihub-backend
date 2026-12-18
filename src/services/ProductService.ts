@@ -8,6 +8,8 @@ import { pick } from '../utils/pick.js';
 import { ProductModel } from '../database/models/ProductModel.js';
 import { ProductSizeModel } from '../database/models/ProductSizeModel.js';
 import { ProductQueries } from '../database/queries/ProductQueries.js';
+import { findProductCosts, findRecipe, replaceRecipe, round4 } from '../database/queries/recipeQueries.js';
+import { isUuid } from '../utils/uuid.js';
 import {
   CreateProductRequest,
   UpdateProductRequest,
@@ -15,9 +17,13 @@ import {
   ProductSizeResponse,
   CreateProductSizeRequest,
   UpdateProductSizeRequest,
+  RecipeResponse,
+  SetRecipeRequest,
   PaginatedResponse,
   PaginationQuery,
 } from '../types/index.js';
+
+const MAX_RECIPE_ITEMS = 100;
 
 export class ProductService {
   private queries?: ProductQueries;
@@ -57,7 +63,7 @@ export class ProductService {
     const q = await this.ensureQueries();
     const product = await q.findProductById(id, storeId);
     if (!product) throw new Error('Product not found');
-    return this.mapProduct(product);
+    return (await this.withCosts(storeId, [product]))[0];
   }
 
   async listProducts(
@@ -72,7 +78,7 @@ export class ProductService {
     const [products, total] = await q.findAllByStore(storeId, false, skip, limit, query.search);
 
     return {
-      data: products.map((p) => this.mapProduct(p)),
+      data: await this.withCosts(storeId, products),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },
     };
   }
@@ -117,6 +123,64 @@ export class ProductService {
     const existing = await q.findProductById(id, storeId);
     if (!existing) throw new Error('Product not found');
     await q.softDeleteProduct(id, storeId);
+  }
+
+  /** Maps products with their recipe cost (one query for the whole page). */
+  private async withCosts(storeId: string, products: ProductModel[]): Promise<ProductResponse[]> {
+    const costs = await findProductCosts(await createDataSource(), storeId, products.map((p) => p.id));
+    return products.map((p) => ({ ...this.mapProduct(p), has_recipe: costs.has(p.id), cost: costs.get(p.id) ?? null }));
+  }
+
+  // ==================== Recipe ("ficha técnica") ====================
+
+  async getRecipe(productId: string, storeId: string): Promise<RecipeResponse> {
+    const q = await this.ensureQueries();
+    const product = await q.findProductById(productId, storeId);
+    if (!product) throw new Error('Product not found');
+
+    const lines = await findRecipe(await createDataSource(), storeId, productId);
+    const items = lines.map((l) => ({ ...l, total_cost: l.unit_cost === null ? null : round4(l.quantity * l.unit_cost) }));
+    const complete = items.length > 0 && items.every((i) => i.total_cost !== null);
+    return {
+      items,
+      cost: complete ? round4(items.reduce((sum, i) => sum + i.total_cost!, 0)) : null,
+      markup_percent: this.markup(product),
+    };
+  }
+
+  /** Replaces the recipe (an empty list removes it) and the markup. Supplies must be the store's, each once. */
+  async setRecipe(productId: string, storeId: string, data: SetRecipeRequest): Promise<RecipeResponse> {
+    const items = data?.items;
+    if (!Array.isArray(items)) throw new Error('items must be a list');
+    if (items.length > MAX_RECIPE_ITEMS) throw new Error(`A recipe can have at most ${MAX_RECIPE_ITEMS} supplies`);
+    for (const i of items) {
+      if (!i || !isUuid(i.supply_id)) throw new Error('Each item needs a supply_id');
+      if (typeof i.quantity !== 'number' || !Number.isFinite(i.quantity) || i.quantity <= 0 || i.quantity >= 1e8) {
+        throw new Error('Item quantity must be a number greater than 0');
+      }
+    }
+    const supplyIds = items.map((i) => i.supply_id);
+    if (new Set(supplyIds).size !== supplyIds.length) throw new Error('A supply appears twice in the recipe');
+    const markup = data.markup_percent ?? null;
+    if (markup !== null && (typeof markup !== 'number' || !Number.isFinite(markup) || markup < 0 || markup > 99999)) {
+      throw new Error('markup_percent must be a number from 0 to 99999');
+    }
+
+    const q = await this.ensureQueries();
+    if (!(await q.findProductById(productId, storeId))) throw new Error('Product not found');
+    const ds = await createDataSource();
+    const found = await ds.query('SELECT id FROM supplies WHERE store_id = $1 AND id = ANY($2::uuid[])', [storeId, supplyIds]);
+    if (found.length !== supplyIds.length) throw new Error('Supply not found');
+
+    await ds.transaction(async (m) => {
+      await replaceRecipe(m, storeId, productId, items.map((i) => ({ supply_id: i.supply_id, quantity: round4(i.quantity) })));
+      await m.query('UPDATE products SET markup_percent = $3, updated_at = NOW() WHERE id = $1 AND store_id = $2', [productId, storeId, markup]);
+    });
+    return this.getRecipe(productId, storeId);
+  }
+
+  private markup(p: ProductModel): number | null {
+    return p.markup_percent == null ? null : Number(p.markup_percent);
   }
 
   // ==================== Sizes ====================
@@ -210,6 +274,9 @@ export class ProductService {
       price: Number(p.price),
       amount: Number(p.amount ?? 0),
       active: p.active,
+      markup_percent: this.markup(p),
+      has_recipe: false,
+      cost: null,
       sizes: (p.sizes as ProductSizeModel[] | undefined)?.map((s) => this.mapSize(s)),
       created_at: p.created_at,
       updated_at: p.updated_at,

@@ -386,6 +386,23 @@ Além de `page` e `limit`, aceita `search`. Cada palavra precisa aparecer no nom
 
 Cada venda da lista traz `customer_name`, o nome do cliente vinculado, ou `null` se ele foi removido. A ordem é `sale_date` decrescente, com o id como desempate, para a rolagem infinita não repetir nem pular vendas.
 
+## 🧾 Ficha técnica e custo do produto
+
+Opcional: o produto pode ter a lista de insumos que leva, para calcular o custo. Exige login, como editar o produto.
+
+```http
+GET /api/products/:id/recipe
+PUT /api/products/:id/recipe   { "items": [{ "supply_id": "uuid", "quantity": 0.08 }], "markup_percent": 100 }
+```
+
+- `quantity` (> 0) está **na unidade do insumo**, a mesma em que ele é comprado (0,08 para 80 g de um insumo em kg).
+- O custo de cada insumo é o `unit_price` da **última compra** dele (maior `purchase_date`, depois a última lançada). Insumo nunca comprado tem `unit_cost: null`.
+- Resposta: `items` (insumo, unidade, quantidade, `unit_cost`, `total_cost`), `cost` (soma; `null` se algum insumo não tem custo) e `markup_percent`.
+- `PUT` substitui a ficha inteira; lista vazia remove. Cada insumo uma vez (`A supply appears twice in the recipe`), da própria loja (`Supply not found`), até 100. `markup_percent` (≥ 0 ou `null`) é o lucro desejado sobre o custo: a tela sugere preço = custo × (1 + % / 100). O preço do produto só muda pelo `PUT /api/products/:id`.
+- `GET /api/products` e `/:id` trazem `has_recipe`, `cost` e `markup_percent`. `GET /api/supplies` traz `last_cost`.
+- Cada item de venda guarda `unit_cost`, o custo de uma unidade **no momento da venda** (snapshot): uma compra nova a outro preço não muda vendas antigas. É `null` se o produto não tinha ficha completa.
+- Insumo que está numa ficha ou foi comprado não pode ser excluído (400 `Supply is used in purchases or product recipes; deactivate it instead`).
+
 ## 💸 Retiradas (pró-labore)
 
 Dinheiro que os sócios tiram da loja (distribuição de lucro, despesas pessoais pagas pelo caixa), separado das compras. Todas as rotas exigem `admin` ou `manager`.

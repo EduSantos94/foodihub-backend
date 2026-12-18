@@ -35,6 +35,10 @@ export class SaleItemModel {
   @Column('decimal', { precision: 12, scale: 2 })
   total_price: number;
 
+  // Recipe cost of one unit when it was sold (snapshot); null when the product had no complete recipe
+  @Column('decimal', { precision: 12, scale: 4, nullable: true })
+  unit_cost?: number | null;
+
   // Percent off unit_price x quantity (e.g. an aiqfome promotion); total_price already has it applied
   @Column('decimal', { precision: 5, scale: 2, default: 0 })
   discount_percent: number;

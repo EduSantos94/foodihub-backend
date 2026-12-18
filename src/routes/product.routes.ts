@@ -49,6 +49,20 @@ router.put('/:id', (req, res) => controller.updateProduct(req, res));
  */
 router.delete('/:id', (req, res) => controller.deleteProduct(req, res));
 
+// ==================== Recipe ("ficha técnica") ====================
+
+/**
+ * GET /api/products/:id/recipe
+ * Supplies of the product with the cost of each (last purchase price), the total cost and the markup
+ */
+router.get('/:id/recipe', (req, res) => controller.getRecipe(req, res));
+
+/**
+ * PUT /api/products/:id/recipe
+ * Replace the recipe ({ items: [{ supply_id, quantity }], markup_percent }); an empty list removes it
+ */
+router.put('/:id/recipe', (req, res) => controller.setRecipe(req, res));
+
 // ==================== Sizes ====================
 
 /**

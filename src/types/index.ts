@@ -178,9 +178,45 @@ export interface ProductResponse {
   price: number;
   amount: number;
   active: boolean;
+  /** Profit wanted over the recipe cost, in percent (suggests a price) */
+  markup_percent: number | null;
+  /** The product has a recipe ("ficha técnica") */
+  has_recipe: boolean;
+  /** Recipe cost of one unit; null without a recipe or when a supply of it was never purchased */
+  cost: number | null;
   sizes?: ProductSizeResponse[];
   created_at: Date;
   updated_at: Date;
+}
+
+// ==================== Product recipe ("ficha técnica") ====================
+export interface RecipeItemRequest {
+  supply_id: string;
+  /** In the supply's own unit (the one it is bought in) */
+  quantity: number;
+}
+
+export interface SetRecipeRequest {
+  items: RecipeItemRequest[];
+  markup_percent?: number | null;
+}
+
+export interface RecipeItemResponse {
+  supply_id: string;
+  supply_name: string;
+  unit_measure: string;
+  active: boolean;
+  quantity: number;
+  /** Unit price of the supply's last purchase; null when never purchased */
+  unit_cost: number | null;
+  total_cost: number | null;
+}
+
+export interface RecipeResponse {
+  items: RecipeItemResponse[];
+  /** Sum of the lines; null when a line has no cost or there is no recipe */
+  cost: number | null;
+  markup_percent: number | null;
 }
 
 // ==================== Product Size ====================
@@ -381,6 +417,8 @@ export interface SupplyResponse {
   amount: number;
   description?: string;
   active: boolean;
+  /** Unit price of the last purchase; null when never purchased */
+  last_cost: number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -522,6 +560,8 @@ export interface SaleItemResponse {
   product_name?: string;
   quantity: number;
   unit_price: number;
+  /** Recipe cost of one unit when it was sold (snapshot); null without a complete recipe then */
+  unit_cost: number | null;
   /** Percent off (0 to 100); total_price already has it applied */
   discount_percent: number;
   total_price: number;

@@ -106,6 +106,12 @@ describe('route guards', () => {
     expect(chain[1]).toBe('jsonParser');
   });
 
+  it('products: the recipe ("ficha técnica") needs login, like editing the product', () => {
+    expect((productRoutes as any).stack[0].name).toBe('authenticateToken');
+    expect(routeInfo(productRoutes, 'get', '/:id/recipe').length).toBe(1);
+    expect(routeInfo(productRoutes, 'put', '/:id/recipe').length).toBe(1);
+  });
+
   it.each([
     ['purchases', purchaseRoutes],
     ['sales', saleRoutes],

@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ProductService } from '../ProductService.js';
 import { ProductQueries } from '../../database/queries/ProductQueries.js';
 
+// No recipes: every product and supply comes back without a cost
+vi.mock('../../database/queries/recipeQueries.js', async (original) => ({
+  ...(await original<typeof import('../../database/queries/recipeQueries.js')>()),
+  findProductCosts: async () => new Map(),
+  findSupplyCosts: async () => new Map(),
+}));
 vi.mock('../../database/connection.js', () => ({
   createDataSource: vi.fn(),
 }));

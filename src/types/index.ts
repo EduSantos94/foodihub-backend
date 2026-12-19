@@ -25,6 +25,11 @@ export interface UpdateStoreRequest {
   state?: string;
   zip_code?: string;
   country?: string;
+  /** Card machine settings: days 0–365 (D+N), fee 0–100 (%) */
+  card_debit_days?: number;
+  card_debit_fee_percent?: number;
+  card_credit_days?: number;
+  card_credit_fee_percent?: number;
 }
 
 export interface StoreResponse {
@@ -39,6 +44,10 @@ export interface StoreResponse {
   zip_code?: string;
   country?: string;
   active: boolean;
+  card_debit_days: number;
+  card_debit_fee_percent: number;
+  card_credit_days: number;
+  card_credit_fee_percent: number;
   created_at: Date;
   updated_at: Date;
 }
@@ -744,4 +753,77 @@ export interface WithdrawalResponse {
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
+}
+
+// ==================== Receivables (aiqfome payouts + card machine) ====================
+export interface CreatePayoutRequest {
+  /** A Sunday: DD/MM/AAAA or YYYY-MM-DD */
+  week_start: string;
+  /** DD/MM/AAAA or YYYY-MM-DD */
+  paid_on: string;
+  /** Any sign (negative when the store owed commission) */
+  amount: number;
+  notes?: string | null;
+}
+
+/** The week of a payout cannot change */
+export type UpdatePayoutRequest = Partial<Omit<CreatePayoutRequest, 'week_start'>>;
+
+export interface PayoutResponse {
+  id: string;
+  /** YYYY-MM-DD (a Sunday) */
+  week_start: string;
+  /** YYYY-MM-DD */
+  paid_on: string;
+  amount: number;
+  notes: string | null;
+}
+
+export type AiqfomeWeekStatus = 'open' | 'pending' | 'late' | 'received';
+
+export interface AiqfomeWeekResponse {
+  /** Sunday, YYYY-MM-DD */
+  week_start: string;
+  /** Saturday, YYYY-MM-DD */
+  week_end: string;
+  /** Wednesday after the week (week_start + 10 days) */
+  payout_date: string;
+  orders: number;
+  cancelled: number;
+  /** Σ total_amount of orders not cancelled */
+  gross: number;
+  /** Σ platform_fee of every order */
+  commission: number;
+  /** Σ customer_paid of orders paid outside the app and not cancelled */
+  received_direct: number;
+  /** Σ per-order balance: net_amount − customer_paid when not paid online */
+  expected: number;
+  payout: Omit<PayoutResponse, 'week_start'> | null;
+  /** payout.amount − expected; null without a payout */
+  difference: number | null;
+  status: AiqfomeWeekStatus;
+}
+
+export type ReceivableSource = 'aiqfome' | 'debit_card' | 'credit_card';
+
+export interface ReceivableEntry {
+  /** YYYY-MM-DD the money is expected */
+  date: string;
+  source: ReceivableSource;
+  /** aiqfome only */
+  week_start?: string;
+  /** Orders (aiqfome) or sales (card) */
+  count: number;
+  gross: number;
+  fee: number;
+  net: number;
+  /** aiqfome only: the payout date already passed */
+  late?: boolean;
+}
+
+export interface ReceivablesResponse {
+  from: string;
+  to: string;
+  entries: ReceivableEntry[];
+  totals: { aiqfome: number; debit_card: number; credit_card: number; total: number };
 }

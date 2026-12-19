@@ -10,6 +10,7 @@ import { CategoryModel } from './models/CategoryModel.js';
 import { CustomerModel } from './models/CustomerModel.js';
 import { SupplierModel } from './models/SupplierModel.js';
 import { OwnerWithdrawalModel } from './models/OwnerWithdrawalModel.js';
+import { MarketplacePayoutModel } from './models/MarketplacePayoutModel.js';
 import { ImageModel } from './models/ImageModel.js';
 import { SupplyModel } from './models/SupplyModel.js';
 import { PurchaseModel } from './models/PurchaseModel.js';
@@ -37,7 +38,7 @@ export async function createDataSource() {
     database: process.env.DB_NAME || 'foodihub',
     synchronize: false,
     logging: process.env.NODE_ENV === 'development',
-    entities: [StoreModel, UserModel, AuditLogModel, ProductModel, ProductSizeModel, ProductSupplyModel, CategoryModel, CustomerModel, SupplierModel, ImageModel, SupplyModel, PurchaseModel, PurchaseItemModel, SaleModel, SaleItemModel, SaleIntegrationModel, IntegrationModel, WebhookModel, WebhookEventModel, OwnerWithdrawalModel],
+    entities: [StoreModel, UserModel, AuditLogModel, ProductModel, ProductSizeModel, ProductSupplyModel, CategoryModel, CustomerModel, SupplierModel, ImageModel, SupplyModel, PurchaseModel, PurchaseItemModel, SaleModel, SaleItemModel, SaleIntegrationModel, IntegrationModel, WebhookModel, WebhookEventModel, OwnerWithdrawalModel, MarketplacePayoutModel],
     migrations: ['dist/database/migrations/**/*.js'],
     subscribers: ['dist/database/subscribers/**/*.js'],
   });

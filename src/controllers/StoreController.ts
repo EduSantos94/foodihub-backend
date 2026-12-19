@@ -5,8 +5,11 @@ import { UpdateStoreRequest } from '../types/index.js';
 import { invalidateAuthCache } from '../middleware/auth.js';
 import { pick } from '../utils/pick.js';
 
-// A store admin edits contact data only; the CNPJ and the active flag are not theirs to change.
-const OWN_STORE_FIELDS = ['name', 'email', 'phone', 'address', 'city', 'state', 'zip_code', 'country'] as const;
+// A store admin edits contact data and the card machine settings; the CNPJ and the active flag are not theirs to change.
+const OWN_STORE_FIELDS = [
+  'name', 'email', 'phone', 'address', 'city', 'state', 'zip_code', 'country',
+  'card_debit_days', 'card_debit_fee_percent', 'card_credit_days', 'card_credit_fee_percent',
+] as const;
 const ANY_STORE_FIELDS = [...OWN_STORE_FIELDS, 'document'] as const;
 
 export class StoreController {

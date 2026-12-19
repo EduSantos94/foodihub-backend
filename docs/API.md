@@ -168,6 +168,12 @@ Content-Type: application/json
 
 **Response (200)**: Store object atualizado
 
+O admin da loja altera só os dados de contato e as **configurações da maquininha** (o CNPJ e `active` são ignorados):
+`card_debit_days` e `card_credit_days` (prazo D+N, número inteiro de 0 a 365; padrão 1 e 30) e
+`card_debit_fee_percent` e `card_credit_fee_percent` (taxa em %, de 0 a 100; padrão 0). O `GET` devolve os quatro
+como números. Valor fora da faixa → 400 (`card_debit_days must be a whole number from 0 to 365`,
+`card_debit_fee_percent must be a number from 0 to 100`, idem para crédito).
+
 ### Deletar Store
 
 **Requer**: `ADMIN` role
@@ -420,6 +426,62 @@ DELETE /api/withdrawals/import/:batchId
 - `withdrawn_on` aceita `DD/MM/AAAA` ou `YYYY-MM-DD` e volta como `YYYY-MM-DD`; `amount` > 0; `description` obrigatória (na importação, a categoria serve de descrição se faltar).
 - A lista responde também `total_amount`, a soma do período filtrado (`from`/`to`).
 - Importação: linha sem data usa `default_date` (aviso `date_default`). Erros: `date_missing`, `date_invalid`, `description_missing`, `amount_missing`, `amount_invalid`, `amount_not_positive`, `amount_too_large`. Devolve `batch_id` para desfazer.
+
+## 💰 Recebíveis (aiqfome + maquininha)
+
+Dinheiro que a loja ainda vai receber: o repasse semanal do aiqfome e as vendas no cartão. Todas as rotas exigem
+`admin` ou `manager`. Datas voltam como `YYYY-MM-DD`; as enviadas aceitam `DD/MM/AAAA` ou `YYYY-MM-DD`.
+
+```http
+GET    /api/receivables/aiqfome-weeks?from=&to=     # semanas do aiqfome (padrão: as 8 semanas até a atual)
+POST   /api/receivables/aiqfome-payouts             { "week_start": "2026-12-13", "paid_on": "23/12/2026", "amount": 975.00, "notes": "..." }
+PUT    /api/receivables/aiqfome-payouts/:id         { "paid_on", "amount", "notes" }   (a semana não muda)
+DELETE /api/receivables/aiqfome-payouts/:id
+GET    /api/receivables?from=&to=                   # a receber por dia (padrão: hoje até hoje + 45 dias)
+```
+
+**Semanas do aiqfome** (`data`, da mais nova para a mais antiga; `from`/`to` filtram o domingo de início):
+
+```json
+[{
+  "week_start": "2026-12-13", "week_end": "2026-12-19", "payout_date": "2026-12-23",
+  "orders": 40, "cancelled": 1,
+  "gross": 1500.00, "commission": 220.50, "received_direct": 300.00, "expected": 979.50,
+  "payout": { "id": "uuid", "paid_on": "2026-12-23", "amount": 975.00, "notes": null },
+  "difference": -4.50,
+  "status": "received"
+}]
+```
+
+- `gross` = soma do total dos pedidos não cancelados; `commission` = soma da comissão de todos (inclusive cancelados);
+  `received_direct` = o que o cliente pagou direto à loja (pedidos não pagos online e não cancelados);
+  `expected` = soma do saldo de cada pedido (regra em `FOODIHUB_CONTEXT.md`).
+- `payout` é `null` sem repasse registrado; `difference` = `payout.amount − expected` (ou `null`).
+- `status`: `open` (semana não terminou), `pending` (terminou e o dia do repasse é hoje ou depois), `late` (o dia do
+  repasse já passou) ou `received` (repasse registrado).
+
+**Repasse** (`POST` → 201): devolve `{ id, week_start, paid_on, amount, notes }`. `week_start` precisa ser domingo
+(400 `week_start must be a Sunday`); a mesma semana duas vezes → 400 `A payout is already registered for this week`;
+`amount` é um número (pode ser negativo). Id de outra loja ou inválido → 404 `Payout not found`.
+
+**A receber** (`GET /api/receivables`):
+
+```json
+{
+  "from": "2026-12-19", "to": "2027-02-02",
+  "entries": [
+    { "date": "2026-12-21", "source": "credit_card", "count": 3, "gross": 120.00, "fee": 3.60, "net": 116.40 },
+    { "date": "2026-12-23", "source": "aiqfome", "week_start": "2026-12-13", "count": 40,
+      "gross": 979.50, "fee": 0, "net": 979.50, "late": false }
+  ],
+  "totals": { "aiqfome": 979.50, "debit_card": 0, "credit_card": 116.40, "total": 1095.90 }
+}
+```
+
+- Ordenado por data e depois por origem. Cartão: uma linha por (dia, forma), `count` = vendas, com data entre `from` e `to`.
+- aiqfome: uma linha por semana já terminada **sem repasse registrado** cujo dia do repasse é até `to`, inclusive as
+  atrasadas (antes de `from`), com `late: true` quando o dia já passou. `gross` = `net` = esperado, `fee` 0; semana com
+  esperado ≤ 0 também aparece (mostra o que a loja deve).
 
 ---
 

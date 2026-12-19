@@ -4,6 +4,7 @@ import { createDataSource } from '../database/connection.js';
 import { StoreModel } from '../database/models/StoreModel.js';
 import { UserModel } from '../database/models/UserModel.js';
 import { normalizeBrazilianFields } from '../utils/brazil.js';
+import { pick } from '../utils/pick.js';
 import {
   CreateStoreRequest,
   UpdateStoreRequest,
@@ -11,6 +12,25 @@ import {
   PaginatedResponse,
   PaginationQuery,
 } from '../types/index.js';
+
+const CARD_DAYS_FIELDS = ['card_debit_days', 'card_credit_days'] as const;
+const CARD_FEE_FIELDS = ['card_debit_fee_percent', 'card_credit_fee_percent'] as const;
+/** Every field an update may change; which of them a caller may send is decided by the controller. */
+const UPDATABLE_FIELDS = ['name', 'email', 'phone', 'document', 'address', 'city', 'state', 'zip_code', 'country', ...CARD_DAYS_FIELDS, ...CARD_FEE_FIELDS] as const;
+
+/** Card machine settings: days a whole number 0–365, fee a number 0–100 (kept with 2 decimals). */
+function validateCardSettings(data: UpdateStoreRequest): void {
+  for (const key of CARD_DAYS_FIELDS) {
+    const v = data[key];
+    if (v !== undefined && !(Number.isInteger(v) && v >= 0 && v <= 365)) throw new Error(`${key} must be a whole number from 0 to 365`);
+  }
+  for (const key of CARD_FEE_FIELDS) {
+    const v = data[key];
+    if (v === undefined) continue;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100) throw new Error(`${key} must be a number from 0 to 100`);
+    data[key] = Math.round(v * 100) / 100;
+  }
+}
 
 export class StoreService {
   private storeRepository?: Repository<StoreModel>;
@@ -68,6 +88,8 @@ export class StoreService {
     id: string,
     data: UpdateStoreRequest
   ): Promise<StoreResponse> {
+    data = pick(data, UPDATABLE_FIELDS);
+    validateCardSettings(data);
     await this.ensureRepositories();
     const store = await this.storeRepository!.findOne({
       where: { id, deleted_at: null },
@@ -175,6 +197,10 @@ export class StoreService {
       zip_code: store.zip_code,
       country: store.country,
       active: store.active,
+      card_debit_days: Number(store.card_debit_days),
+      card_debit_fee_percent: Number(store.card_debit_fee_percent),
+      card_credit_days: Number(store.card_credit_days),
+      card_credit_fee_percent: Number(store.card_credit_fee_percent),
       created_at: store.created_at,
       updated_at: store.updated_at,
     };

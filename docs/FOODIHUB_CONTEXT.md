@@ -19,7 +19,7 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 
 ---
 
-## 🗄️ Tabelas (migrations 001–026)
+## 🗄️ Tabelas (migrations 001–027)
 
 | Migration | Tabela | Observação |
 |-----------|--------|------------|
@@ -43,12 +43,13 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 | 021 | — | `import_batch_id` em `sales`, `purchases`, `suppliers` e `products`: identifica o lote de uma importação por planilha, para desfazer |
 | 025 | `owner_withdrawals` | Retiradas dos sócios (pró-labore): data, descrição, categoria, valor; separadas das compras |
 | 026 | `product_supplies` | Ficha técnica opcional (produto ↔ insumo + quantidade), `products.markup_percent` e `sale_items.unit_cost` (custo no momento da venda) |
+| 027 | `marketplace_payouts` | Recebíveis: repasse semanal do aiqfome registrado pela loja (`UNIQUE (store_id, origin, week_start)`, semana começa no domingo) e configurações da maquininha em `stores` (`card_debit_days`, `card_debit_fee_percent`, `card_credit_days`, `card_credit_fee_percent`) |
 | 024 | — | `sale_items.discount_percent` (0–100): desconto do item; `unit_price` continua o preço do cadastro e `total_price` já vem descontado |
 | 023 | — | `sale_integrations.edited_at`: pedido do aiqfome corrigido à mão (a reimportação não o altera) |
 | 022 | — | Pedidos do aiqfome: `sales.delivery_fee` (entra no total), forma de pagamento `other`, colunas de dinheiro da plataforma em `sale_integrations` (`customer_paid`, `service_fee`, `platform_discount`, `platform_fee_rate`, `platform_fee`, `net_amount`, `paid_online`) e `UNIQUE (integration_id, external_id)` |
 | 018 | views `vw_*` | Relatórios: `vw_sales_by_status`, `vw_top_products`, `vw_integration_status`, `vw_webhook_errors`, `vw_supplies_stock` |
 
-As migrations 001–026 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
+As migrations 001–027 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
 
 Padrões das migrations: ids `UUID`, status/tipos como `VARCHAR` + `CHECK` (sem `CREATE TYPE ENUM`), `IF NOT EXISTS` e constraints nomeadas.
 
@@ -141,6 +142,17 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 
 - `/api/withdrawals` (só `admin`/`manager`, tela "Retiradas (pró-labore)" no menu Financeiro): dinheiro que os sócios tiram da loja — distribuição de lucro e despesas pessoais pagas pelo caixa. **Não é compra**: fica fora de `purchases` para o custo dos produtos e o total de compras continuarem certos. O caixa de um período é vendas pagas − compras pagas − retiradas.
 - Importação por planilha (`POST /api/withdrawals/import`), com data padrão para linhas sem data e desfazer pelo `batch_id`.
+
+### Recebíveis (aiqfome + maquininha)
+
+- `/api/receivables` (só `admin`/`manager`): o que a loja ainda vai receber. A venda continua pelo **bruto** (Base do aiqfome); comissão e líquido ficam por pedido em `sale_integrations`.
+- **Saldo de um pedido do aiqfome** = `net_amount` − (`customer_paid` quando **não** foi pago online; senão 0). `paid_online` nulo conta como online (a loja não recebeu o dinheiro); `customer_paid` nulo conta como 0. Pedido cancelado entra (o líquido é negativo: a comissão é cobrada). Saldo negativo é comissão que a loja deve, descontada do repasse. A fórmula existe num só lugar: `database/queries/receivableQueries.ts`.
+- **Repasse semanal:** o aiqfome paga **toda quarta-feira** os pedidos da **semana anterior, de domingo a sábado** (por `sales.sale_date`). Semana de uma venda = data da venda **no horário de Brasília** (os horários ficam em UTC; a consulta subtrai 3 horas) − dia da semana (um domingo); dia do repasse = início da semana + 10 dias. O esperado da semana é a soma dos saldos.
+- A loja **registra o repasse que chegou** (`marketplace_payouts`, um por semana): a tela mostra a diferença para o esperado. Status da semana: `open` (não terminou), `pending` (terminou, repasse ainda no prazo), `late` (dia do repasse passou sem registro), `received`.
+- **Maquininha:** cada loja define, para débito e crédito, o prazo (D+N, 0–365 dias) e a taxa (0–100%) em `stores` (padrão: débito D+1, crédito D+30, taxa 0). Venda no cartão (`debit_card`/`credit_card`, paga, não cancelada) cai no dia (em Brasília) de `COALESCE(paid_at, sale_date)` + prazo, valendo bruto − taxa. Bruto = `customer_paid` num pedido do aiqfome pago fora do app, senão `total_amount`. Pedido do aiqfome pago online **não** é recebível de cartão (vem no repasse). A configuração atual vale também para vendas passadas (projeção).
+- **A receber** (`GET /api/receivables`, padrão hoje até hoje + 45 dias): cartão agrupado por dia e forma; aiqfome uma linha por semana terminada sem repasse registrado, inclusive atrasadas.
+- As datas seguem o **calendário de Brasília** (UTC−3, sem horário de verão): as colunas `timestamp` ficam em UTC e as consultas subtraem 3 horas. "Hoje" também é o dia em Brasília.
+- Pedido do aiqfome pago presencialmente: o aiqfome desconta do repasse semanal tudo o que o cliente pagou à loja (inclusive a taxa de conveniência), por isso o saldo subtrai `customer_paid` inteiro.
 
 ### Histórico de vendas por planilha: formas de pagamento, acréscimos e "Entregue"
 

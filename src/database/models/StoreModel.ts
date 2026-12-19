@@ -46,6 +46,20 @@ export class StoreModel {
   @Column('boolean', { default: true })
   active: boolean;
 
+  // Card machine: days until a debit/credit sale is paid (D+N) and the fee it keeps, in percent.
+  // DECIMAL arrives as text: use Number()
+  @Column('int', { default: 1 })
+  card_debit_days: number;
+
+  @Column('decimal', { precision: 5, scale: 2, default: 0 })
+  card_debit_fee_percent: number;
+
+  @Column('int', { default: 30 })
+  card_credit_days: number;
+
+  @Column('decimal', { precision: 5, scale: 2, default: 0 })
+  card_credit_fee_percent: number;
+
   @CreateDateColumn()
   created_at: Date;
 

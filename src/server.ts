@@ -12,6 +12,7 @@ import { categoryRoutes } from './routes/category.routes.js';
 import { customerRoutes } from './routes/customer.routes.js';
 import { supplierRoutes } from './routes/supplier.routes.js';
 import { withdrawalRoutes } from './routes/withdrawal.routes.js';
+import { receivableRoutes } from './routes/receivables.routes.js';
 import { imageRoutes } from './routes/image.routes.js';
 import { supplyRoutes } from './routes/supply.routes.js';
 import { purchaseRoutes } from './routes/purchase.routes.js';
@@ -66,6 +67,7 @@ app.use('/api/sales', saleRoutes);
 app.use('/api/integrations', integrationRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/withdrawals', withdrawalRoutes);
+app.use('/api/receivables', receivableRoutes);
 
 // Welcome endpoint
 app.get('/api', (req, res) => {

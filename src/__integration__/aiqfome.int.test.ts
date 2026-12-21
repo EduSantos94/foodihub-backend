@@ -261,6 +261,28 @@ describe.skipIf(!RUN)('aiqfome orders import (real database)', () => {
     await sales.setAiqfomeItems(id, t.storeId, []);
   });
 
+  it('new items follow the price mode: tiers on the order total, an open price sent or else the suggestion', async () => {
+    await sales.importAiqfomeOrders(t.storeId, [A]);
+    const id = await idOf(t.storeId, '910000001');
+    await t.ds.query("UPDATE products SET price_mode = 'tiered', amount = 20 WHERE id = $1", [productId]);
+    await t.ds.query('INSERT INTO product_price_tiers(product_id, min_quantity, unit_price) VALUES ($1, 10, 9)', [productId]);
+    const outros = (await t.ds.query("INSERT INTO products(store_id, name, price, amount, price_mode) VALUES ($1, 'Outros', 4, 10, 'open') RETURNING id", [t.storeId]))[0].id;
+    const sizes = await t.ds.query("INSERT INTO product_sizes(product_id, store_id, name) VALUES ($1, $2, 'P'), ($1, $2, 'G') RETURNING id", [productId, t.storeId]);
+
+    const order = await sales.setAiqfomeItems(id, t.storeId, [
+      { product_id: productId, product_size_id: sizes[0].id, quantity: 6 },
+      { product_id: productId, product_size_id: sizes[1].id, quantity: 4 },
+      { product_id: outros, quantity: 1 },
+    ]);
+    expect(order.items!.map((i) => [i.product_name, i.quantity, i.unit_price]).sort()).toEqual([['Bolo', 4, 9], ['Bolo', 6, 9], ['Outros', 1, 4]]);
+    expect(order.total_amount).toBe(27); // the aiqfome total stays
+
+    await sales.setAiqfomeItems(id, t.storeId, []);
+    const typed = await sales.setAiqfomeItems(id, t.storeId, [{ product_id: outros, quantity: 1, unit_price: 6.5 }]);
+    expect(typed.items![0].unit_price).toBe(6.5);
+    await sales.setAiqfomeItems(id, t.storeId, []);
+  });
+
   it('cancelling by hand gives the items stock back and reopening takes it again', async () => {
     await sales.importAiqfomeOrders(t.storeId, [A]);
     const id = await idOf(t.storeId, '910000001');

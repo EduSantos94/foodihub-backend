@@ -8,6 +8,8 @@ vi.mock('../../database/queries/recipeQueries.js', async (original) => ({
   findSupplyCosts: async () => new Map(),
 }));
 vi.mock('../../database/connection.js', () => ({ createDataSource: vi.fn() }));
+const tierQueries = vi.hoisted(() => ({ findPriceTiers: vi.fn() }));
+vi.mock('../../database/queries/priceTierQueries.js', () => tierQueries);
 
 describe('SaleService', () => {
   let service: SaleService;
@@ -41,6 +43,7 @@ describe('SaleService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    tierQueries.findPriceTiers.mockResolvedValue(new Map());
     service = new SaleService();
     mockQueries = {
       findProductById: vi.fn(),
@@ -179,6 +182,51 @@ describe('SaleService', () => {
       await expect(
         service.createSale(storeId, userId, { items: [{ product_id: 'prod-1', quantity: 999 }] })
       ).rejects.toThrow('Insufficient stock');
+    });
+  });
+
+  describe('createSale: price modes', () => {
+    const sell = (items: any[]) => service.createSale(storeId, userId, { items });
+    const savedItems = () => mockQueries.createSaleWithItems.mock.calls[0][1];
+    beforeEach(() => {
+      mockQueries.createSaleWithItems.mockResolvedValue(saleId);
+      mockQueries.findSaleById.mockResolvedValue(savedSale);
+      mockQueries.findProductSize.mockResolvedValue({ id: 'size' });
+    });
+
+    it('tiered: sums the product over every line, so every line gets the wholesale price', async () => {
+      mockQueries.findProductById.mockResolvedValue({ ...product, price: '10.00', price_mode: 'tiered' });
+      tierQueries.findPriceTiers.mockResolvedValue(new Map([['prod-1', [{ min_quantity: 10, unit_price: 9 }]]]));
+      await sell([
+        { product_id: 'prod-1', product_size_id: 's-choc', quantity: 6, unit_price: 1 },
+        { product_id: 'prod-1', product_size_id: 's-van', quantity: 4 },
+      ]);
+      expect(tierQueries.findPriceTiers.mock.calls[0][2]).toEqual(['prod-1']);
+      expect(savedItems().map((i: any) => [i.unit_price, i.total_price])).toEqual([[9, 54], [9, 36]]);
+      expect(mockQueries.createSaleWithItems.mock.calls[0][0].subtotal).toBe(90);
+    });
+
+    it('tiered: below the first tier it is the product price', async () => {
+      mockQueries.findProductById.mockResolvedValue({ ...product, price: '10.00', price_mode: 'tiered' });
+      tierQueries.findPriceTiers.mockResolvedValue(new Map([['prod-1', [{ min_quantity: 10, unit_price: 9 }]]]));
+      await sell([{ product_id: 'prod-1', quantity: 9 }]);
+      expect(savedItems()[0].unit_price).toBe(10);
+    });
+
+    it('open: takes the price sent with the item and requires it', async () => {
+      mockQueries.findProductById.mockResolvedValue({ ...product, name: 'Mini cookies', price: '0.00', price_mode: 'open' });
+      await sell([{ product_id: 'prod-1', quantity: 2, unit_price: 7.5 }]);
+      expect(savedItems()[0]).toMatchObject({ unit_price: 7.5, total_price: 15 });
+      await expect(sell([{ product_id: 'prod-1', quantity: 1 }])).rejects.toThrow('Price is required for "Mini cookies"');
+      await expect(sell([{ product_id: 'prod-1', quantity: 1, unit_price: 0 }])).rejects.toThrow('unit_price must be a number greater than 0');
+      await expect(sell([{ product_id: 'prod-1', quantity: 1, unit_price: 1.005 }])).rejects.toThrow('greater than 0');
+    });
+
+    it('fixed: ignores a price sent by the client and does not look up tiers', async () => {
+      mockQueries.findProductById.mockResolvedValue({ ...product, price_mode: 'fixed' });
+      await sell([{ product_id: 'prod-1', quantity: 2, unit_price: 0.01 }]);
+      expect(savedItems()[0].unit_price).toBe(4.5);
+      expect(tierQueries.findPriceTiers.mock.calls[0][2]).toEqual([]);
     });
   });
 

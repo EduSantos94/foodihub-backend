@@ -8,7 +8,9 @@ import { SaleQueries } from '../database/queries/SaleQueries.js';
 import { CustomerModel } from '../database/models/CustomerModel.js';
 import { ProductModel } from '../database/models/ProductModel.js';
 import { insertChunks } from '../database/queries/bulkInsert.js';
-import { findProductCosts } from '../database/queries/recipeQueries.js';
+import { findProductCosts, Sql } from '../database/queries/recipeQueries.js';
+import { findPriceTiers } from '../database/queries/priceTierQueries.js';
+import { quantityByProduct, unitPriceFor } from './pricing.js';
 import { isUuid } from '../utils/uuid.js';
 import { assertRows, ImportProblem, ImportResult, MAX_REPORTED_PROBLEMS, normalizeText, parseDate, runGroupedImport } from './importCommon.js';
 import { AiqfomeOrder, AiqfomeOrderRow, orderFingerprint, prepareAiqfomeOrder, StoredAiqfomeOrder, storedFingerprint, summarize } from './aiqfomeOrderImport.js';
@@ -87,8 +89,8 @@ export class SaleService {
       if (!integration) throw new Error('Integration not found');
     }
 
-    // Build items with a snapshot of name and price; validate each product belongs to the store
-    const items: Partial<SaleItemModel>[] = [];
+    // Validate each product belongs to the store, then build items with a snapshot of name and price
+    const lines: { item: CreateSaleItemRequest; product: ProductModel }[] = [];
     for (const item of data.items) {
       if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
         throw new Error('Item quantity must be a positive integer');
@@ -102,9 +104,14 @@ export class SaleService {
         const size = await q.findProductSize(item.product_size_id, product.id, storeId);
         if (!size) throw new Error('Product size not found');
       }
+      lines.push({ item, product });
+    }
 
-      const unit_price = Number(product.price);
-      items.push({
+    // The price comes from the product (by its price mode); only an 'open' product takes the price sent with the item
+    const priceOf = await this.pricer(await createDataSource(), storeId, lines);
+    const items: Partial<SaleItemModel>[] = lines.map(({ item, product }) => {
+      const unit_price = priceOf(product, item.unit_price);
+      return {
         product_id: product.id,
         product_size_id: item.product_size_id,
         product_name: product.name,
@@ -112,8 +119,8 @@ export class SaleService {
         unit_price,
         total_price: round2(unit_price * item.quantity),
         notes: item.notes,
-      });
-    }
+      };
+    });
 
     // Cost snapshot: a later purchase at another price must not change the cost of this sale
     const costs = await findProductCosts(await createDataSource(), storeId, items.map((i) => i.product_id!));
@@ -709,17 +716,29 @@ export class SaleService {
   }
 
   /**
+   * Unit price of a product in a sale, by its price mode (services/pricing.ts). Tiers look at the quantity of
+   * the product summed over every line of the sale, so every line of a product gets the same price.
+   */
+  private async pricer(db: Sql, storeId: string, lines: { item: CreateSaleItemRequest; product: ProductModel }[]): Promise<(product: ProductModel, sent?: unknown) => number> {
+    const tiered = lines.filter((l) => l.product.price_mode === 'tiered').map((l) => l.product.id);
+    const tiers = await findPriceTiers(db, storeId, [...new Set(tiered)]);
+    const qty = quantityByProduct(lines.map((l) => ({ product_id: l.product.id, quantity: l.item.quantity })));
+    return (product, sent) => unitPriceFor(product, tiers.get(product.id) ?? [], qty.get(product.id) ?? 0, sent);
+  }
+
+  /**
    * Sets the products of an aiqfome order (the file does not carry them). Replaces the current items: their stock goes
    * back and the new items take stock, like a sale at the counter. A product (and size) that was already in the order
-   * keeps the name and unit price saved back then; only products added now take the catalog price. Less an optional
-   * discount_percent per item (aiqfome promotions); the order total stays the aiqfome one. Not for cancelled orders.
+   * keeps the name and unit price saved back then; only products added now take the catalog price (by its price mode,
+   * see pricer). Less an optional discount_percent per item (aiqfome promotions); the order total stays the aiqfome one.
+   * Not for cancelled orders.
    */
   async setAiqfomeItems(id: string, storeId: string, items: CreateSaleItemRequest[]): Promise<SaleResponse> {
     if (!Array.isArray(items)) throw new Error('items must be a list');
     if (items.length > MAX_ORDER_ITEMS) throw new Error(`An order can have at most ${MAX_ORDER_ITEMS} items`);
     const q = await this.ensureQueries();
 
-    const wanted: { item: CreateSaleItemRequest; product: { id: string; name: string; price: number; active: boolean }; discount: number }[] = [];
+    const wanted: { item: CreateSaleItemRequest; product: ProductModel; discount: number }[] = [];
     for (const item of items) {
       if (!item || typeof item.product_id !== 'string') throw new Error('Each item needs a product_id');
       if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new Error('Item quantity must be a positive integer');
@@ -747,12 +766,16 @@ export class SaleService {
       const keyOf = (productId: string, sizeId?: string | null) => `${productId}|${sizeId || ''}`;
       const before = new Map(saved.map((r) => [keyOf(r.product_id, r.product_size_id), r]));
       const costs = await findProductCosts(m, storeId, wanted.map((w) => w.product.id));
+      const priceOf = await this.pricer(m, storeId, wanted);
 
       const rows: Partial<SaleItemModel>[] = wanted.map(({ item, product, discount }) => {
         const old = before.get(keyOf(product.id, item.product_size_id));
         // a product deactivated after it went into the order can stay; it just cannot be added now
         if (!old && !product.active) throw new Error(`Product "${product.name}" is inactive`);
-        const unit = old ? Number(old.unit_price) : Number(product.price);
+        // an 'open' product without a sent price takes the suggestion: the aiqfome total does not depend on the items
+        const unit = old
+          ? Number(old.unit_price)
+          : product.price_mode === 'open' && item.unit_price == null ? Number(product.price) : priceOf(product, item.unit_price);
         return {
           product_id: product.id,
           product_size_id: item.product_size_id || undefined,

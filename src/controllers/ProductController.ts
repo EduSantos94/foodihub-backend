@@ -7,6 +7,7 @@ import {
   CreateProductSizeRequest,
   UpdateProductSizeRequest,
   SetRecipeRequest,
+  SetPriceTiersRequest,
   PaginationQuery,
 } from '../types/index.js';
 
@@ -203,6 +204,26 @@ export class ProductController {
     try {
       const recipe = await this.productService.setRecipe(req.params.id, (req as any).user.store_id, req.body as SetRecipeRequest);
       res.json({ success: true, data: recipe, message: 'Recipe saved successfully' });
+    } catch (error) {
+      this.handleError(error, res);
+    }
+  }
+
+  // ==================== Price tiers ("atacado") ====================
+
+  async getPriceTiers(req: Request, res: Response): Promise<void> {
+    try {
+      const tiers = await this.productService.getPriceTiers(req.params.id, (req as any).user.store_id);
+      res.json({ success: true, data: tiers });
+    } catch (error) {
+      this.handleError(error, res);
+    }
+  }
+
+  async setPriceTiers(req: Request, res: Response): Promise<void> {
+    try {
+      const tiers = await this.productService.setPriceTiers(req.params.id, (req as any).user.store_id, req.body as SetPriceTiersRequest);
+      res.json({ success: true, data: tiers, message: 'Price tiers saved successfully' });
     } catch (error) {
       this.handleError(error, res);
     }

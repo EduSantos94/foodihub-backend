@@ -72,7 +72,9 @@ infinite scroll never repeats or skips a row. Return the names of related record
   Decrement it atomically: `UPDATE … SET amount = amount - $1 WHERE … AND amount >= $1`. Zero rows means out of stock.
   Every sale decrements, even made-to-order products (there is no "on demand" flag).
 - **Sales and purchases** write header, items and the stock change in **one transaction**. The price comes from the product,
-  never the client. Sales are cancelled, never deleted, and cancelling returns the stock.
+  never the client, by its `price_mode` (`services/pricing.ts` `unitPriceFor`; tiers use the product's quantity summed over
+  the sale). The one exception: an `open` ("preço combinado") product takes the `unit_price` sent with the item.
+  Sales are cancelled, never deleted, and cancelling returns the stock.
 - **NUMERIC columns come back as strings** from `pg`, so convert with `Number()` in services.
 - Timestamps are `timestamp` without a time zone. Compute retry and next-run times in SQL (`NOW()`), not in JS.
 - Integration secrets are AES-256-GCM encrypted with `INTEGRATION_ENCRYPTION_KEY` (`utils/crypto.ts`, a column transformer).
@@ -81,7 +83,7 @@ infinite scroll never repeats or skips a row. Return the names of related record
 ## Migrations
 
 Plain, idempotent SQL in `src/database/migrations/NNN_description.sql`, applied in numeric order. Use the next free
-number (currently after `027`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
+number (currently after `028`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
 (**never** `CREATE TYPE … ENUM`), `IF NOT EXISTS`, named constraints, soft delete via `deleted_at` and/or `active`.
 When you add a table, also add its Model **and** register it in the entity lists of both `database/connection.ts` and `database/migrate.ts`.
 

@@ -82,6 +82,7 @@ describe('route guards', () => {
     expect(first.name).toBe('authenticateToken');
     expect(second.name).toBeTruthy(); // authorizeRole('admin', 'manager')
     expect(routeInfo(reportRoutes, 'get', '/overview').length).toBe(1);
+    expect(routeInfo(reportRoutes, 'get', '/profit').length).toBe(1);
   });
 
   it('customers: the spreadsheet import needs admin/manager and reads its own body after login', () => {

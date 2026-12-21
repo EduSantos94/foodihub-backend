@@ -847,3 +847,29 @@ export interface ReceivablesResponse {
   entries: ReceivableEntry[];
   totals: { aiqfome: number; debit_card: number; credit_card: number; total: number };
 }
+
+// ============================================================================
+// PROFIT REPORT
+// ============================================================================
+
+export interface ProfitSummary {
+  sales: number;
+  revenue: number;
+  cost: number;
+  revenue_with_cost: number;
+  /** Revenue whose cost is unknown (items without a ficha técnica, aiqfome orders without items) */
+  revenue_without_cost: number;
+  marketplace_fees: number;
+  card_fees: number;
+  profit: number;
+  margin_percent: number | null;
+  products_margin_percent: number | null;
+}
+
+export interface ProfitReportResponse {
+  from: string;
+  to: string;
+  summary: ProfitSummary;
+  by_product: { product_id: string; name: string; quantity: number; revenue: number; cost: number; profit: number; margin_percent: number | null; has_cost: boolean }[];
+  by_month: { month: string; revenue: number; cost: number; fees: number; profit: number }[];
+}

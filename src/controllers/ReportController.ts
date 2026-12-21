@@ -18,4 +18,16 @@ export class ReportController {
       });
     }
   }
+
+  /** Estimated profit of a period; a bad period answers 400. */
+  async profit(req: Request, res: Response): Promise<void> {
+    try {
+      const { from, to } = req.query as Record<string, string | undefined>;
+      res.json({ success: true, data: await this.reportService.profit((req as any).user.store_id, { from, to }) });
+    } catch (error: any) {
+      const message = error.message || 'Internal server error';
+      const status = message.includes('not found') ? 404 : 400;
+      res.status(status).json({ success: false, error: message, status_code: status, timestamp: new Date() });
+    }
+  }
 }

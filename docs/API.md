@@ -506,6 +506,42 @@ GET    /api/receivables?from=&to=                   # a receber por dia (padrão
 
 ---
 
+## 📈 Lucro do período (relatórios)
+
+Lucro **estimado** de um período. Só `admin` ou `manager` (como todo `/api/reports`). Regras em `FOODIHUB_CONTEXT.md`.
+
+```http
+GET /api/reports/profit?from=&to=     # padrão: dia 1 do mês de `to` até hoje (Brasília)
+```
+
+`from`/`to` aceitam `DD/MM/AAAA` ou `YYYY-MM-DD`. Erros 400: data inválida
+(`from and to must be dates (DD/MM/AAAA or YYYY-MM-DD)`), `from must not be after to`, `Period too long (max 366 days)`.
+
+```json
+{
+  "from": "2026-12-01", "to": "2026-12-21",
+  "summary": { "sales": 4, "revenue": 230.00, "cost": 32.50, "revenue_with_cost": 105.00, "revenue_without_cost": 125.00,
+               "marketplace_fees": 12.28, "card_fees": 3.94, "profit": 181.28, "margin_percent": 78.82, "products_margin_percent": 69.05 },
+  "by_product": [ { "product_id": "uuid", "name": "Bolo de pote", "quantity": 5, "revenue": 105.00, "cost": 32.50,
+                    "profit": 72.50, "margin_percent": 69.05, "has_cost": true } ],
+  "by_month": [ { "month": "2026-12", "revenue": 230.00, "cost": 32.50, "fees": 16.22, "profit": 181.28 } ]
+}
+```
+
+- `summary`: vendas não canceladas com dia (Brasília) no período. `revenue` = soma de `total_amount`; `cost` = soma de
+  `quantity × unit_cost` dos itens com custo; `revenue_with_cost` = soma do `total_price` desses itens;
+  `revenue_without_cost` = `revenue − revenue_with_cost` (mínimo 0: itens sem ficha técnica e pedidos sem itens, cujo
+  custo falta, então o lucro fica superestimado); `marketplace_fees` = comissão do aiqfome (inclusive pedidos cancelados);
+  `card_fees` = taxa atual da maquininha sobre as vendas no cartão; `profit` = `revenue − cost − marketplace_fees − card_fees`;
+  `margin_percent` = `profit / revenue × 100`; `products_margin_percent` = `(revenue_with_cost − cost) / revenue_with_cost × 100`
+  (as margens são `null` sem receita). Valores com 2 casas.
+- `by_product`: até 15 produtos do período, primeiro os que têm custo em todos os itens (`has_cost`), depois pelo lucro
+  (`revenue − cost`, sem taxas). O nome é o último `product_name` gravado na venda, ou o nome atual do produto.
+- `by_month`: os 6 meses terminando no mês de `to` (do mais antigo ao mais novo; mês sem vendas vem zerado), com as
+  mesmas regras do `summary` (`fees` = aiqfome + cartão). O último mês vai até `to`.
+
+---
+
 ## ℹ️ Info Endpoints
 
 ### Health Check

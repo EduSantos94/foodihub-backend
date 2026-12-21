@@ -63,6 +63,20 @@ router.get('/:id/recipe', (req, res) => controller.getRecipe(req, res));
  */
 router.put('/:id/recipe', (req, res) => controller.setRecipe(req, res));
 
+// ==================== Price tiers ("atacado") ====================
+
+/**
+ * GET /api/products/:id/price-tiers
+ * Wholesale tiers of the product: [{ min_quantity, unit_price }], sorted by min_quantity
+ */
+router.get('/:id/price-tiers', (req, res) => controller.getPriceTiers(req, res));
+
+/**
+ * PUT /api/products/:id/price-tiers
+ * Replace the tiers ({ tiers: [{ min_quantity, unit_price }] }); an empty list removes them. Used when price_mode is 'tiered'
+ */
+router.put('/:id/price-tiers', (req, res) => controller.setPriceTiers(req, res));
+
 // ==================== Sizes ====================
 
 /**

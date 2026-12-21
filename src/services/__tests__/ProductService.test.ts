@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ProductService } from '../ProductService.js';
 import { ProductQueries } from '../../database/queries/ProductQueries.js';
+import { createDataSource } from '../../database/connection.js';
+
+const tierQueries = vi.hoisted(() => ({ findPriceTiers: vi.fn(), replacePriceTiers: vi.fn() }));
+vi.mock('../../database/queries/priceTierQueries.js', () => tierQueries);
 
 // No recipes: every product and supply comes back without a cost
 vi.mock('../../database/queries/recipeQueries.js', async (original) => ({
@@ -21,6 +25,7 @@ describe('ProductService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    tierQueries.findPriceTiers.mockResolvedValue(new Map());
     service = new ProductService();
     mockQueries = {
       createProduct: vi.fn(),
@@ -366,6 +371,70 @@ describe('ProductService', () => {
       await service.deleteSize(sizeId, mockProductId, mockStoreId);
 
       expect(mockQueries.deleteSize).toHaveBeenCalledWith(sizeId, mockStoreId);
+    });
+  });
+
+  describe('price modes', () => {
+    const product = { id: mockProductId, store_id: mockStoreId, name: 'Cookie', price: '10.00', amount: 0, active: true, price_mode: 'tiered' };
+    const manager = { query: vi.fn() };
+
+    beforeEach(() => {
+      (service as any).queries = mockQueries;
+      vi.mocked(createDataSource).mockResolvedValue({ transaction: (fn: any) => fn(manager) } as any);
+    });
+
+    it('creates with price_mode (fixed by default) and rejects an unknown one', async () => {
+      mockQueries.createProduct.mockImplementation(async (d: any) => ({ id: mockProductId, ...d }));
+      expect((await service.createProduct(mockStoreId, { name: 'Outros', price: 0, price_mode: 'open' })).price_mode).toBe('open');
+      expect(mockQueries.createProduct.mock.calls[0][0].price_mode).toBe('open');
+      const created = await service.createProduct(mockStoreId, { name: 'Bolo', price: 5 });
+      expect(created).toMatchObject({ price_mode: 'fixed', price_tiers: [] });
+      await expect(service.createProduct(mockStoreId, { name: 'x', price: 1, price_mode: 'free' as any })).rejects.toThrow('price_mode must be fixed, open or tiered');
+    });
+
+    it('updates price_mode and answers with the tiers', async () => {
+      mockQueries.findProductById.mockResolvedValue(product);
+      mockQueries.updateProduct.mockResolvedValue(product);
+      tierQueries.findPriceTiers.mockResolvedValue(new Map([[mockProductId, [{ min_quantity: 10, unit_price: 9 }]]]));
+      const result = await service.updateProduct(mockProductId, mockStoreId, { price_mode: 'tiered' });
+      expect(mockQueries.updateProduct.mock.calls[0][2].price_mode).toBe('tiered');
+      expect(result).toMatchObject({ price_mode: 'tiered', price_tiers: [{ min_quantity: 10, unit_price: 9 }] });
+      await expect(service.updateProduct(mockProductId, mockStoreId, { price_mode: 'x' as any })).rejects.toThrow('price_mode');
+    });
+
+    it('lists the tiers of the whole page in one query', async () => {
+      mockQueries.findAllByStore.mockResolvedValue([[product, { ...product, id: 'p2', price_mode: 'fixed' }], 2]);
+      tierQueries.findPriceTiers.mockResolvedValue(new Map([[mockProductId, [{ min_quantity: 10, unit_price: 9 }]]]));
+      const { data } = await service.listProducts(mockStoreId, {});
+      expect(tierQueries.findPriceTiers).toHaveBeenCalledTimes(1);
+      expect(tierQueries.findPriceTiers.mock.calls[0][2]).toEqual([mockProductId, 'p2']);
+      expect(data.map((p) => p.price_tiers)).toEqual([[{ min_quantity: 10, unit_price: 9 }], []]);
+    });
+
+    it('replaces the tiers sorted, in a transaction', async () => {
+      mockQueries.findProductById.mockResolvedValue(product);
+      const tiers = await service.setPriceTiers(mockProductId, mockStoreId, { tiers: [{ min_quantity: 20, unit_price: 8 }, { min_quantity: 10, unit_price: 9 }] });
+      expect(tiers).toEqual([{ min_quantity: 10, unit_price: 9 }, { min_quantity: 20, unit_price: 8 }]);
+      expect(tierQueries.replacePriceTiers).toHaveBeenCalledWith(manager, mockProductId, tiers);
+    });
+
+    it('validates the tiers before touching the product', async () => {
+      await expect(service.setPriceTiers(mockProductId, mockStoreId, {} as any)).rejects.toThrow('tiers must be a list');
+      await expect(service.setPriceTiers(mockProductId, mockStoreId, { tiers: [{ min_quantity: 1, unit_price: 9 }] })).rejects.toThrow('min_quantity');
+      expect(mockQueries.findProductById).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a product of another store', async () => {
+      mockQueries.findProductById.mockResolvedValue(null);
+      await expect(service.getPriceTiers(mockProductId, mockStoreId)).rejects.toThrow('Product not found');
+      await expect(service.setPriceTiers(mockProductId, mockStoreId, { tiers: [] })).rejects.toThrow('Product not found');
+      expect(tierQueries.replacePriceTiers).not.toHaveBeenCalled();
+    });
+
+    it('returns the tiers of a product', async () => {
+      mockQueries.findProductById.mockResolvedValue(product);
+      tierQueries.findPriceTiers.mockResolvedValue(new Map([[mockProductId, [{ min_quantity: 10, unit_price: 9 }]]]));
+      expect(await service.getPriceTiers(mockProductId, mockStoreId)).toEqual([{ min_quantity: 10, unit_price: 9 }]);
     });
   });
 });

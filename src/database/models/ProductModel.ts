@@ -8,6 +8,7 @@ import {
   Index,
   OneToMany,
 } from 'typeorm';
+import type { PriceMode } from '../../types/index.js';
 
 @Entity('products')
 @Index(['store_id'])
@@ -35,6 +36,10 @@ export class ProductModel {
 
   @Column('int', { default: 0 })
   amount: number;
+
+  // fixed: price; open: typed at the sale (price is a suggestion); tiered: product_price_tiers by quantity
+  @Column('varchar', { length: 10, default: 'fixed' })
+  price_mode: PriceMode;
 
   // Profit wanted over the recipe cost, in percent (only suggests a price)
   @Column('decimal', { precision: 7, scale: 2, nullable: true })

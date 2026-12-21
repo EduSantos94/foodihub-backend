@@ -19,7 +19,7 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 
 ---
 
-## 🗄️ Tabelas (migrations 001–027)
+## 🗄️ Tabelas (migrations 001–028)
 
 | Migration | Tabela | Observação |
 |-----------|--------|------------|
@@ -44,12 +44,13 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 | 025 | `owner_withdrawals` | Retiradas dos sócios (pró-labore): data, descrição, categoria, valor; separadas das compras |
 | 026 | `product_supplies` | Ficha técnica opcional (produto ↔ insumo + quantidade), `products.markup_percent` e `sale_items.unit_cost` (custo no momento da venda) |
 | 027 | `marketplace_payouts` | Recebíveis: repasse semanal do aiqfome registrado pela loja (`UNIQUE (store_id, origin, week_start)`, semana começa no domingo) e configurações da maquininha em `stores` (`card_debit_days`, `card_debit_fee_percent`, `card_credit_days`, `card_credit_fee_percent`) |
+| 028 | `product_price_tiers` | Tipo de preço: `products.price_mode` (`fixed`, `open` = preço combinado na venda, `tiered` = atacado) e as faixas de atacado (`min_quantity` ≥ 2, `unit_price`; `UNIQUE (product_id, min_quantity)`) |
 | 024 | — | `sale_items.discount_percent` (0–100): desconto do item; `unit_price` continua o preço do cadastro e `total_price` já vem descontado |
 | 023 | — | `sale_integrations.edited_at`: pedido do aiqfome corrigido à mão (a reimportação não o altera) |
 | 022 | — | Pedidos do aiqfome: `sales.delivery_fee` (entra no total), forma de pagamento `other`, colunas de dinheiro da plataforma em `sale_integrations` (`customer_paid`, `service_fee`, `platform_discount`, `platform_fee_rate`, `platform_fee`, `net_amount`, `paid_online`) e `UNIQUE (integration_id, external_id)` |
 | 018 | views `vw_*` | Relatórios: `vw_sales_by_status`, `vw_top_products`, `vw_integration_status`, `vw_webhook_errors`, `vw_supplies_stock` |
 
-As migrations 001–027 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
+As migrations 001–028 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
 
 Padrões das migrations: ids `UUID`, status/tipos como `VARCHAR` + `CHECK` (sem `CREATE TYPE ENUM`), `IF NOT EXISTS` e constraints nomeadas.
 
@@ -89,12 +90,21 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 ### Vendas (`sales` / `sale_items`)
 
 - `sale_items` guarda snapshot de `product_name`, `unit_price` e `unit_cost` (custo da ficha técnica naquela hora); `quantity > 0`.
-- `POST /api/sales`: o preço vem do produto (snapshot em `sale_items`), nunca do cliente. Venda, itens, desconto de `products.amount` e `sale_integrations` rodam numa transação; sem saldo, a venda inteira é recusada (rollback).
+- `POST /api/sales`: o preço vem do produto (snapshot em `sale_items`), nunca do cliente, **exceto** no produto de preço combinado (abaixo). Venda, itens, desconto de `products.amount` e `sale_integrations` rodam numa transação; sem saldo, a venda inteira é recusada (rollback).
 - `POST /api/sales/:id/cancel` (ou `PUT` com `status: cancelled`) devolve as quantidades ao estoque. Venda cancelada não pode mais ser alterada; venda `delivered` não pode ser cancelada.
 - Não há DELETE de venda: cancelar é o caminho.
 - Fluxo de `sales.status`: `pending → preparing → ready → delivered` (ou `cancelled`). Pagamento em `payment_status` (`pending | paid | cancelled`).
 - `sale_integrations` só existe para vendas vindas de plataformas externas; venda manual não precisa de registro lá (a coluna `integration_id` é obrigatória).
 - **Listas e histórico do cliente:** `GET /api/sales` e `GET /api/customers` aceitam `search`, palavra por palavra, sem diferença de acentos ou maiúsculas (`utils/search.ts`, `TRANSLATE` no SQL, sem a extensão `unaccent`). A lista de vendas devolve `customer_name`. `GET /api/sales?customer_id=` é o histórico do cliente, com `summary` (pedidos, total gasto e ticket médio sem cancelados, valor a receber, primeiro e último pedido). As telas de Vendas e Clientes carregam de 10 em 10 com rolagem infinita, e o nome do cliente abre o histórico.
+
+### Tipo de preço: combinado e atacado (`products.price_mode`, `product_price_tiers`)
+
+- **`fixed`** (padrão): preço = `products.price`, como sempre foi.
+- **`open` — "Preço combinado":** o preço é combinado na hora da venda (ex.: "Mini cookies", "Outros"). O item da venda traz `unit_price`, obrigatório, > 0 e com até 2 casas. `products.price` é só a sugestão que o PDV preenche (pode ser 0). **É a única exceção** à regra "o preço vem do produto, nunca do cliente".
+- **`tiered` — "Por quantidade / atacado":** `products.price` é o preço de 1 unidade e a loja cadastra faixas "a partir de N unidades, R$ X cada" (`min_quantity` inteiro ≥ 2, único por produto; até 10 faixas). Vale a faixa com o maior `min_quantity` ≤ quantidade; sem nenhuma, `products.price`. A quantidade é a **soma de todas as linhas do produto na venda**, todos os tamanhos: 6 cookies de chocolate + 4 de baunilha = 10, então todas as linhas pegam o preço de atacado. Ex.: preço 10 e faixa "a partir de 10, R$ 9" → 1 a 9 un. custam R$ 10 cada; 10 ou mais, R$ 9 cada.
+- Em `fixed`/`tiered` o `unit_price` enviado pelo cliente é ignorado. As faixas ficam guardadas em qualquer modo e só valem em `tiered`.
+- **Pedido do aiqfome (itens à mão):** item que já estava no pedido mantém o preço gravado; item novo usa a mesma regra (atacado somado no pedido; combinado pelo `unit_price` enviado ou, sem ele, `products.price`, porque o total do pedido do aiqfome não depende dos itens).
+- A regra fica numa função pura, `services/pricing.ts` (`unitPriceFor`), espelhada no frontend em `lib/pricing.ts` para o carrinho mostrar o mesmo preço que será gravado. Consultas em `database/queries/priceTierQueries.ts`. A importação de produtos por planilha cria sempre `fixed`.
 
 ### Integrações e webhooks
 

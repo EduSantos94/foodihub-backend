@@ -9,7 +9,9 @@ import { ProductModel } from '../database/models/ProductModel.js';
 import { ProductSizeModel } from '../database/models/ProductSizeModel.js';
 import { ProductQueries } from '../database/queries/ProductQueries.js';
 import { findProductCosts, findRecipe, replaceRecipe, round4 } from '../database/queries/recipeQueries.js';
+import { findPriceTiers, replacePriceTiers } from '../database/queries/priceTierQueries.js';
 import { isUuid } from '../utils/uuid.js';
+import { assertPriceMode, validateTiers } from './pricing.js';
 import {
   CreateProductRequest,
   UpdateProductRequest,
@@ -19,6 +21,8 @@ import {
   UpdateProductSizeRequest,
   RecipeResponse,
   SetRecipeRequest,
+  PriceTier,
+  SetPriceTiersRequest,
   PaginatedResponse,
   PaginationQuery,
 } from '../types/index.js';
@@ -44,6 +48,7 @@ export class ProductService {
     storeId: string,
     data: CreateProductRequest
   ): Promise<ProductResponse> {
+    assertPriceMode(data.price_mode);
     const q = await this.ensureQueries();
     if (data.category_id) await this.assertCategoryAvailable(q, data.category_id);
 
@@ -54,6 +59,7 @@ export class ProductService {
       price: data.price,
       amount: data.amount ?? 0,
       category_id: data.category_id,
+      price_mode: data.price_mode ?? 'fixed',
       active: true,
     });
     return this.mapProduct(product);
@@ -63,7 +69,7 @@ export class ProductService {
     const q = await this.ensureQueries();
     const product = await q.findProductById(id, storeId);
     if (!product) throw new Error('Product not found');
-    return (await this.withCosts(storeId, [product]))[0];
+    return (await this.withDetails(storeId, [product]))[0];
   }
 
   async listProducts(
@@ -78,7 +84,7 @@ export class ProductService {
     const [products, total] = await q.findAllByStore(storeId, false, skip, limit, query.search);
 
     return {
-      data: await this.withCosts(storeId, products),
+      data: await this.withDetails(storeId, products),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },
     };
   }
@@ -88,6 +94,7 @@ export class ProductService {
     storeId: string,
     data: UpdateProductRequest
   ): Promise<ProductResponse> {
+    assertPriceMode(data.price_mode);
     const q = await this.ensureQueries();
     const existing = await q.findProductById(id, storeId);
     if (!existing) throw new Error('Product not found');
@@ -99,6 +106,7 @@ export class ProductService {
     if (data.price !== undefined) changes.price = data.price;
     if (data.amount !== undefined) changes.amount = data.amount;
     if (data.active !== undefined) changes.active = data.active;
+    if (data.price_mode !== undefined) changes.price_mode = data.price_mode;
     if (data.category_id !== undefined) {
       // Moving to another category must pick an existing active one; the current one can stay
       if (data.category_id && data.category_id !== existing.category_id) {
@@ -108,7 +116,7 @@ export class ProductService {
     }
 
     const updated = await q.updateProduct(id, storeId, changes);
-    return this.mapProduct(updated!);
+    return (await this.withDetails(storeId, [updated!]))[0];
   }
 
   /** Stores only select categories that the platform already created and kept active. */
@@ -125,10 +133,34 @@ export class ProductService {
     await q.softDeleteProduct(id, storeId);
   }
 
-  /** Maps products with their recipe cost (one query for the whole page). */
-  private async withCosts(storeId: string, products: ProductModel[]): Promise<ProductResponse[]> {
-    const costs = await findProductCosts(await createDataSource(), storeId, products.map((p) => p.id));
-    return products.map((p) => ({ ...this.mapProduct(p), has_recipe: costs.has(p.id), cost: costs.get(p.id) ?? null }));
+  /** Maps products with their recipe cost and price tiers (one query each for the whole page). */
+  private async withDetails(storeId: string, products: ProductModel[]): Promise<ProductResponse[]> {
+    const ds = await createDataSource();
+    const ids = products.map((p) => p.id);
+    const [costs, tiers] = await Promise.all([findProductCosts(ds, storeId, ids), findPriceTiers(ds, storeId, ids)]);
+    return products.map((p) => ({
+      ...this.mapProduct(p),
+      has_recipe: costs.has(p.id),
+      cost: costs.get(p.id) ?? null,
+      price_tiers: tiers.get(p.id) ?? [],
+    }));
+  }
+
+  // ==================== Price tiers ("atacado") ====================
+
+  async getPriceTiers(productId: string, storeId: string): Promise<PriceTier[]> {
+    const q = await this.ensureQueries();
+    if (!(await q.findProductById(productId, storeId))) throw new Error('Product not found');
+    return (await findPriceTiers(await createDataSource(), storeId, [productId])).get(productId) ?? [];
+  }
+
+  /** Replaces the tiers (an empty list removes them). Allowed in any price mode; only 'tiered' uses them. */
+  async setPriceTiers(productId: string, storeId: string, data: SetPriceTiersRequest): Promise<PriceTier[]> {
+    const tiers = validateTiers(data?.tiers);
+    const q = await this.ensureQueries();
+    if (!(await q.findProductById(productId, storeId))) throw new Error('Product not found');
+    await (await createDataSource()).transaction((m) => replacePriceTiers(m, productId, tiers));
+    return tiers;
   }
 
   // ==================== Recipe ("ficha técnica") ====================
@@ -274,6 +306,8 @@ export class ProductService {
       price: Number(p.price),
       amount: Number(p.amount ?? 0),
       active: p.active,
+      price_mode: p.price_mode ?? 'fixed',
+      price_tiers: [],
       markup_percent: this.markup(p),
       has_recipe: false,
       cost: null,

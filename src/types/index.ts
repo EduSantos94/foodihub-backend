@@ -161,12 +161,26 @@ export interface RequestContext {
 }
 
 // ==================== Product ====================
+/** fixed: products.price; open: typed at the sale ("preço combinado"); tiered: wholesale tiers by quantity */
+export type PriceMode = 'fixed' | 'open' | 'tiered';
+
+/** From min_quantity units of the product in the sale (all lines and sizes summed), unit_price each */
+export interface PriceTier {
+  min_quantity: number;
+  unit_price: number;
+}
+
+export interface SetPriceTiersRequest {
+  tiers: PriceTier[];
+}
+
 export interface CreateProductRequest {
   name: string;
   description?: string;
   price: number;
   amount?: number;
   category_id?: string;
+  price_mode?: PriceMode;
 }
 
 export interface UpdateProductRequest {
@@ -176,6 +190,7 @@ export interface UpdateProductRequest {
   amount?: number;
   category_id?: string;
   active?: boolean;
+  price_mode?: PriceMode;
 }
 
 export interface ProductResponse {
@@ -187,6 +202,9 @@ export interface ProductResponse {
   price: number;
   amount: number;
   active: boolean;
+  price_mode: PriceMode;
+  /** Sorted by min_quantity; kept whatever the mode, used only when it is 'tiered' */
+  price_tiers: PriceTier[];
   /** Profit wanted over the recipe cost, in percent (suggests a price) */
   markup_percent: number | null;
   /** The product has a recipe ("ficha técnica") */
@@ -519,6 +537,8 @@ export interface CreateSaleItemRequest {
   notes?: string;
   /** Only for items of an aiqfome order (PUT /api/sales/:id/items): percent off the catalog price, 0 to 100 */
   discount_percent?: number;
+  /** Only for products with price_mode 'open' (the price agreed at the sale); ignored for the other modes */
+  unit_price?: number;
 }
 
 export interface CreateSaleIntegrationRequest {

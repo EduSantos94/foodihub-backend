@@ -113,6 +113,11 @@ describe('route guards', () => {
     expect(routeInfo(productRoutes, 'put', '/:id/recipe').length).toBe(1);
   });
 
+  it('products: the price tiers ("atacado") need login, like the recipe', () => {
+    expect(routeInfo(productRoutes, 'get', '/:id/price-tiers').length).toBe(1);
+    expect(routeInfo(productRoutes, 'put', '/:id/price-tiers').length).toBe(1);
+  });
+
   it.each([
     ['purchases', purchaseRoutes],
     ['sales', saleRoutes],

@@ -352,7 +352,7 @@ PUT /api/sales/:id/items
 { "items": [{ "product_id": "uuid", "quantity": 2, "discount_percent": 10 }] }
 ```
 
-Substitui os itens (lista vazia remove todos). Um produto (e tamanho) que já estava no pedido mantém o nome e o `unit_price` gravados antes, mesmo que o cadastro tenha mudado ou o produto tenha sido desativado. Só os produtos novos no pedido usam o preço atual do cadastro, menos o `discount_percent` opcional de cada item (0 a 100, promoção do aiqfome): `total_price` = preço × quantidade − desconto. O total do pedido não muda. Os itens antigos devolvem o estoque e os novos baixam, tudo ou nada. Pedido cancelado: 400 `Cancelled sales cannot be changed`. No máximo 100 itens.
+Substitui os itens (lista vazia remove todos). Um produto (e tamanho) que já estava no pedido mantém o nome e o `unit_price` gravados antes, mesmo que o cadastro tenha mudado ou o produto tenha sido desativado. Só os produtos novos no pedido usam o preço atual do cadastro, pelo tipo de preço (abaixo: atacado pela quantidade somada no pedido; preço combinado pelo `unit_price` enviado no item ou, sem ele, o preço sugerido do cadastro), menos o `discount_percent` opcional de cada item (0 a 100, promoção do aiqfome): `total_price` = preço × quantidade − desconto. O total do pedido não muda. Os itens antigos devolvem o estoque e os novos baixam, tudo ou nada. Pedido cancelado: 400 `Cancelled sales cannot be changed`. No máximo 100 itens.
 
 ```http
 PUT /api/sales/:id/customer
@@ -408,6 +408,27 @@ PUT /api/products/:id/recipe   { "items": [{ "supply_id": "uuid", "quantity": 0.
 - `GET /api/products` e `/:id` trazem `has_recipe`, `cost` e `markup_percent`. `GET /api/supplies` traz `last_cost`.
 - Cada item de venda guarda `unit_cost`, o custo de uma unidade **no momento da venda** (snapshot): uma compra nova a outro preço não muda vendas antigas. É `null` se o produto não tinha ficha completa.
 - Insumo que está numa ficha ou foi comprado não pode ser excluído (400 `Supply is used in purchases or product recipes; deactivate it instead`).
+
+## 🏷️ Tipo de preço do produto (combinado e atacado)
+
+Cada produto tem `price_mode` (aceito em `POST` e `PUT /api/products`; outro valor → 400 `price_mode must be fixed, open or tiered`):
+
+- `fixed` (padrão): o preço da venda é `price`.
+- `open` ("Preço combinado"): o preço é combinado na hora da venda. O item de `POST /api/sales` **precisa** trazer `unit_price` (> 0, até 2 casas): sem ele → 400 `Price is required for "<nome>"`; inválido → 400 `unit_price must be a number greater than 0`. `price` é só a sugestão que o PDV preenche (pode ser 0). É a **única exceção** à regra "o preço vem do produto, nunca do cliente".
+- `tiered` ("Por quantidade / atacado"): `price` é o preço de 1 unidade; as faixas dizem "a partir de N unidades, R$ X cada". Vale a faixa com o maior `min_quantity` ≤ quantidade; sem nenhuma, `price`. A quantidade é a **soma de todas as linhas do produto na venda** (todos os tamanhos): 6 de chocolate + 4 de baunilha = 10, e todas as linhas pegam o preço da faixa.
+- Em `fixed` e `tiered` um `unit_price` enviado no item é ignorado.
+
+```http
+GET /api/products/:id/price-tiers
+PUT /api/products/:id/price-tiers   { "tiers": [{ "min_quantity": 10, "unit_price": 9 }] }
+```
+
+- Resposta: `[{ "min_quantity": 10, "unit_price": 9 }]`, em ordem de `min_quantity`. Exige login, como a ficha técnica.
+- `PUT` substitui todas as faixas numa transação (lista vazia remove). Erros 400: `tiers must be a list`, `At most 10 tiers`, `min_quantity must be a whole number of at least 2`, `unit_price must be a number of at least 0` (até 2 casas), `Repeated min_quantity`. Produto de outra loja → 404 `Product not found`.
+- As faixas podem ser salvas em qualquer modo; só são usadas quando o modo é `tiered`.
+- `GET /api/products` e `/:id` (e as respostas de criar e editar) trazem `price_mode` e `price_tiers`.
+- Exemplo: `price: 10` e a faixa `{ min_quantity: 10, unit_price: 9 }` → de 1 a 9 unidades R$ 10,00 cada; 10 ou mais, R$ 9,00 cada.
+- A importação de produtos por planilha cria sempre `fixed`.
 
 ## 💸 Retiradas (pró-labore)
 

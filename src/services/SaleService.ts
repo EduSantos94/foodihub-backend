@@ -198,7 +198,7 @@ export class SaleService {
     let summary: CustomerOrderSummary | undefined;
     if (query.customer_id) {
       if (!(await q.findCustomerById(query.customer_id, storeId))) throw new Error('Customer not found');
-      const r = await q.customerSummary(storeId, query.customer_id);
+      const [r, habits] = await Promise.all([q.customerSummary(storeId, query.customer_id), q.customerHabits(storeId, query.customer_id)]);
       summary = {
         orders: Number(r?.orders ?? 0),
         cancelled: Number(r?.cancelled ?? 0),
@@ -207,6 +207,9 @@ export class SaleService {
         average_ticket: Number(r?.orders) ? Math.round((Number(r.total_spent) / Number(r.orders)) * 100) / 100 : 0,
         first_order_at: r?.first_order_at ?? null,
         last_order_at: r?.last_order_at ?? null,
+        channels: habits.channels.map((c: any) => ({ channel: c.channel, orders: c.orders, total: Number(c.total) })),
+        payment_methods: habits.payments.map((p: any) => ({ method: p.method, orders: p.orders })),
+        top_products: habits.products.map((p: any) => ({ product_id: p.product_id, name: p.name, quantity: p.quantity, orders: p.orders })),
       };
     }
 

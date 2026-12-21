@@ -72,6 +72,18 @@ describe.skipIf(!RUN)('sale and customer lists: search, customer filter and summ
     expect(r.data.map((s) => s.sale_number)).toEqual(['V-3', 'V-2', 'V-1']);
     expect(r.summary).toMatchObject({ orders: 2, cancelled: 1, total_spent: 80, pending_amount: 50, average_ticket: 40 });
     expect(new Date(r.summary!.first_order_at!).getMonth()).toBe(0);
+    // habits leave the cancelled order out; V-1 gets items to rank the products
+    const [v1] = await t.ds.query("SELECT id FROM sales WHERE store_id = $1 AND sale_number = 'V-1'", [t.storeId]);
+    const product = async (name: string) => (await t.ds.query('INSERT INTO products(store_id, name, price) VALUES ($1, $2, 10) RETURNING id', [t.storeId, name]))[0].id;
+    const [a, b] = [await product('Bolo Teste'), await product('Torta Teste')];
+    await t.ds.query(
+      `INSERT INTO sale_items(sale_id, product_id, product_name, quantity, unit_price, total_price) VALUES ($1, $2, 'Bolo Teste', 1, 10, 10), ($1, $3, 'Torta Teste', 2, 10, 20)`,
+      [v1.id, a, b]
+    );
+    const h = (await sales.listSales(t.storeId, { customer_id: joseId })).summary!;
+    expect(h.channels).toEqual([{ channel: 'store', orders: 2, total: 80 }]);
+    expect(h.payment_methods.reduce((n, p) => n + p.orders, 0)).toBe(2);
+    expect(h.top_products.map((p) => [p.name, p.quantity])).toEqual([['Torta Teste', 2], ['Bolo Teste', 1]]);
     await expect(sales.listSales(otherStoreId, { customer_id: joseId })).rejects.toThrow('Customer not found');
   });
 });

@@ -661,6 +661,12 @@ export interface CustomerOrderSummary {
   average_ticket: number;
   first_order_at: Date | null;
   last_order_at: Date | null;
+  /** Orders per channel: `store` (counter/PDV) or the integration origin, e.g. `aiqfome` */
+  channels: { channel: string; orders: number; total: number }[];
+  /** Orders per payment method, most used first */
+  payment_methods: { method: SalePaymentMethod; orders: number }[];
+  /** Up to 5 products by quantity bought (orders with items only) */
+  top_products: { product_id: string; name: string; quantity: number; orders: number }[];
 }
 
 // ==================== Integration ====================

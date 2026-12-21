@@ -164,6 +164,13 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 - As datas seguem o **calendário de Brasília** (UTC−3, sem horário de verão): as colunas `timestamp` ficam em UTC e as consultas subtraem 3 horas. "Hoje" também é o dia em Brasília.
 - Pedido do aiqfome pago presencialmente: o aiqfome desconta do repasse semanal tudo o que o cliente pagou à loja (inclusive a taxa de conveniência), por isso o saldo subtrai `customer_paid` inteiro.
 
+### Lucro do período (Relatórios)
+
+- `GET /api/reports/profit` (só `admin`/`manager`): **lucro estimado** de um período escolhido (padrão: mês atual até hoje; máximo 366 dias), por produto (top 15) e nos 6 meses até o mês do fim do período. Código em `database/queries/reportQueries.ts`.
+- Conta vendas **não canceladas** pelo dia de `sales.sale_date` em Brasília (os fragmentos de data e de cartão ficam em `database/queries/salesSql.ts`, os mesmos dos recebíveis).
+- **Lucro** = faturamento (`total_amount`) − custo dos itens (`quantity × sale_items.unit_cost`, o custo da ficha técnica guardado na venda) − comissão do aiqfome (`platform_fee`, **inclusive pedidos cancelados**, que o aiqfome cobra) − taxa da maquininha (vendas no cartão pagas, bruto como nos recebíveis × a taxa **atual** da loja).
+- **Limites:** é uma estimativa. Item sem ficha técnica e pedido do aiqfome sem itens não têm custo: esse faturamento volta em `revenue_without_cost` e o lucro fica superestimado (a tela avisa). A taxa do cartão é a configuração atual, não a da época. **Custos fixos** (gás, mão de obra, aluguel) e retiradas **não** entram ainda.
+
 ### Histórico de vendas por planilha: formas de pagamento, acréscimos e "Entregue"
 
 - Forma de pagamento desconhecida (ex.: "Aiqfome") ou vazia vira **`other`** (com aviso), nunca "dinheiro".
@@ -197,7 +204,7 @@ Tabela genérica com `type` (shop, product, supplier, banner, category, promotio
 - **Compras (`/purchases`):** lista, nova compra (fornecedor, data DD/MM/AAAA, itens com insumo/quantidade/preço/lote/validade, "já foi pago"), detalhes, marcar como paga e excluir (admin/manager; estorna o estoque). Datas de compra são `DATE` sem fuso.
 - **Usuários (`/users`, admin/manager):** lista; só o admin cria (e-mail, senha inicial ≥ 8, papel) e edita (nome, telefone, ativo). Não há exclusão: desativar bloqueia o acesso na hora. **Meu perfil (`/profile`):** dados pessoais e troca da própria senha. **Minha loja (`/store`):** dados de contato; só o admin da loja edita.
 - **Integrações (`/integrations`, admin/manager):** CRUD (tipo fixo após criar; chave/segredo nunca exibidos e, ao editar, vazio = manter) e o diálogo "Webhooks" (adicionar, testar, ativar, excluir, últimos eventos com reenvio).
-- **Relatórios (`/reports`, admin/manager):** `GET /api/reports/overview` (views `vw_*` + estoque baixo; 30 dias) alimenta a tela (faturamento, vendas por status, faturamento por dia, mais vendidos, estoque baixo, saúde das integrações) e dois cartões do Início. O PDV pergunta o tamanho quando o produto tem tamanhos ativos.
+- **Relatórios (`/reports`, admin/manager):** `GET /api/reports/overview` (views `vw_*` + estoque baixo; 30 dias) e `GET /api/reports/profit` (lucro estimado do período) alimentam a tela (faturamento, vendas por status, faturamento por dia, mais vendidos, estoque baixo, saúde das integrações) e dois cartões do Início. O PDV pergunta o tamanho quando o produto tem tamanhos ativos.
 - Próximas fatias sugeridas: recuperação de senha (exige envio de e-mail, ainda não configurado).
 
 - **Máscaras e validação de campos (reaproveitável):** `frontend/lib/masks.ts` define as máscaras (`phone`, `cnpj`, `cpf`, `cep`, `uf`, `date`, `decimal`, `integer`), cada uma com formatação ao digitar, validação e se vai só com dígitos para a API. Usa-se com `<TextField mask="phone" />` ou `mask: 'phone'` num campo do `ResourcePage` (decimal/integer entram sozinhos). Para criar outra, basta uma entrada em `MASKS`. Telefone, CPF e CEP são guardados **só com dígitos** e mostrados formatados. O **CNPJ aceita letras** (CNPJ alfanumérico): os 12 primeiros caracteres são 0-9/A-Z e os 2 últimos (dígitos verificadores) são números; cada caractere vale o código ASCII menos 48 no cálculo, então CNPJs numéricos continuam válidos. É guardado sem pontuação e em maiúsculas (`12ABC34501DE35`). O backend repete a validação e a normalização (`utils/brazil.ts`: `normalizeBrazilianFields`) em fornecedores, clientes, lojas e usuários; valores inválidos voltam 400. Registros antigos gravados com pontuação continuam legíveis; ao editar e salvar, passam a ficar só com dígitos.

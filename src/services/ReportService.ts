@@ -1,6 +1,38 @@
 import { createDataSource } from '../database/connection.js';
+import { findProfitByMonth, findProfitByProduct, ProfitMonthRow } from '../database/queries/reportQueries.js';
+import { ProfitReportResponse, ProfitSummary } from '../types/index.js';
+import { round2 } from './importCommon.js';
+import { addMonths, daysBetween, parsePeriod, today } from './period.js';
 
 const num = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));
+const percent = (part: number, whole: number) => (whole > 0 ? round2((part / whole) * 100) : null);
+
+const MAX_PERIOD_DAYS = 366;
+const MONTHS = 6;
+const TOP_PRODUCTS = 15;
+
+/** Adds up month rows of findProfitByMonth into the profit figures of the period. */
+function summarize(rows: ProfitMonthRow[]): ProfitSummary {
+  const sum = (key: keyof ProfitMonthRow) => round2(rows.reduce((s, r) => s + num(r[key]), 0));
+  const revenue = sum('revenue');
+  const cost = sum('cost');
+  const revenueWithCost = sum('revenue_with_cost');
+  const marketplaceFees = sum('marketplace_fees');
+  const cardFees = sum('card_fees');
+  const profit = round2(revenue - cost - marketplaceFees - cardFees);
+  return {
+    sales: sum('sales'),
+    revenue,
+    cost,
+    revenue_with_cost: revenueWithCost,
+    revenue_without_cost: Math.max(0, round2(revenue - revenueWithCost)),
+    marketplace_fees: marketplaceFees,
+    card_fees: cardFees,
+    profit,
+    margin_percent: percent(profit, revenue),
+    products_margin_percent: percent(revenueWithCost - cost, revenueWithCost),
+  };
+}
 
 /** Reads the vw_* report views (last 30 days) and the stock tables. Everything is filtered by store. */
 export class ReportService {
@@ -82,6 +114,43 @@ export class ReportService {
       })),
       integrations: integrations.map((r) => ({ ...r, pending_events: num(r.pending_events) })),
       webhook_errors: errors,
+    };
+  }
+
+  /**
+   * Estimated profit of a period (default: the first day of the month of `to` to today, in Brasília): revenue − cost
+   * of the items (snapshot) − aiqfome commission − card fee (store's current %). Also the top products and the
+   * 6 months ending in the month of `to`. No fixed costs.
+   */
+  async profit(storeId: string, query: { from?: string; to?: string }): Promise<ProfitReportResponse> {
+    const period = parsePeriod(query);
+    const to = period.to ?? today();
+    const from = period.from ?? `${to.slice(0, 7)}-01`;
+    if (from > to) throw new Error('from must not be after to');
+    if (daysBetween(from, to) > MAX_PERIOD_DAYS) throw new Error(`Period too long (max ${MAX_PERIOD_DAYS} days)`);
+
+    const months = Array.from({ length: MONTHS }, (_, i) => addMonths(to, i - MONTHS + 1));
+    const ds = await createDataSource();
+    const [periodRows, monthRows, products] = await Promise.all([
+      findProfitByMonth(ds, storeId, from, to),
+      findProfitByMonth(ds, storeId, `${months[0]}-01`, to),
+      findProfitByProduct(ds, storeId, from, to, TOP_PRODUCTS),
+    ]);
+
+    return {
+      from,
+      to,
+      summary: summarize(periodRows),
+      by_product: products.map((r) => {
+        const revenue = num(r.revenue);
+        const cost = round2(num(r.cost));
+        const profit = round2(revenue - cost);
+        return { product_id: r.product_id, name: r.name, quantity: num(r.quantity), revenue, cost, profit, margin_percent: percent(profit, revenue), has_cost: r.has_cost };
+      }),
+      by_month: months.map((month) => {
+        const m = summarize(monthRows.filter((r) => r.month === month));
+        return { month, revenue: m.revenue, cost: m.cost, fees: round2(m.marketplace_fees + m.card_fees), profit: m.profit };
+      }),
     };
   }
 }

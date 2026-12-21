@@ -1,13 +1,12 @@
 import { Sql } from './recipeQueries.js';
+import { CARD_FEE_PERCENT, CARD_GROSS, IS_CARD_SALE, localDate, TODAY } from './salesSql.js';
 
 /**
  * Money the store still has to receive: aiqfome weekly payouts and card machine settlements.
  * Everything is computed in SQL, grouped, and always scoped to one store ($1).
  */
 
-/** Timestamps are stored in UTC; weeks and payment days follow the Brasília calendar (UTC−3, no daylight saving). */
-const localDate = (ts: string) => `((${ts}) - INTERVAL '3 hours')::date`;
-const TODAY = localDate('NOW() AT TIME ZONE \'UTC\'');
+/** Weeks and payment days follow the Brasília calendar (see salesSql.ts). */
 const SALE_DAY = localDate('s.sale_date');
 
 /** Sunday that starts the week (Sunday to Saturday) of a sale. */
@@ -126,20 +125,16 @@ export interface CardReceivableRow {
  */
 export async function findCardReceivables(db: Sql, storeId: string, from: string, to: string): Promise<CardReceivableRow[]> {
   return db.query(
-    `WITH cfg AS (
-       SELECT card_debit_days, card_debit_fee_percent, card_credit_days, card_credit_fee_percent FROM stores WHERE id = $1
-     ), card AS (
+    `WITH card AS (
        SELECT s.payment_method AS source,
               ${localDate('COALESCE(s.paid_at, s.sale_date)')}
-                + CASE WHEN s.payment_method = 'debit_card' THEN cfg.card_debit_days ELSE cfg.card_credit_days END AS date,
-              CASE WHEN s.payment_method = 'debit_card' THEN cfg.card_debit_fee_percent ELSE cfg.card_credit_fee_percent END AS fee_percent,
-              CASE WHEN si.origin = 'aiqfome' THEN COALESCE(si.customer_paid, 0) ELSE s.total_amount END AS gross
+                + CASE WHEN s.payment_method = 'debit_card' THEN st.card_debit_days ELSE st.card_credit_days END AS date,
+              ${CARD_FEE_PERCENT} AS fee_percent,
+              ${CARD_GROSS} AS gross
          FROM sales s
-         CROSS JOIN cfg
+         JOIN stores st ON st.id = s.store_id
          LEFT JOIN sale_integrations si ON si.sale_id = s.id
-        WHERE s.store_id = $1
-          AND s.payment_method IN ('debit_card', 'credit_card') AND s.payment_status = 'paid' AND s.status <> 'cancelled'
-          AND (si.origin IS DISTINCT FROM 'aiqfome' OR si.paid_online = false)
+        WHERE s.store_id = $1 AND ${IS_CARD_SALE}
           AND COALESCE(s.paid_at, s.sale_date) >= $2::date - 365 AND COALESCE(s.paid_at, s.sale_date) < $3::date + 2
      )
      SELECT to_char(date, 'YYYY-MM-DD') AS date, source, COUNT(*)::int AS count, SUM(gross) AS gross,

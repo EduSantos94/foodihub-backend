@@ -4,7 +4,8 @@ import { MarketplacePayoutModel } from '../database/models/MarketplacePayoutMode
 import { findAiqfomeReceivables, findAiqfomeWeeks, findCardReceivables } from '../database/queries/receivableQueries.js';
 import { isUuid } from '../utils/uuid.js';
 import { pick } from '../utils/pick.js';
-import { BRAZIL_UTC_OFFSET_HOURS, parseDate, round2, text } from './importCommon.js';
+import { parseDate, round2, text } from './importCommon.js';
+import { addDays, parsePeriod, today } from './period.js';
 import {
   AiqfomeWeekResponse,
   CreatePayoutRequest,
@@ -14,21 +15,7 @@ import {
   UpdatePayoutRequest,
 } from '../types/index.js';
 
-const DATE_ERROR = 'from and to must be dates (DD/MM/AAAA or YYYY-MM-DD)';
 const DEFAULT_DAYS_AHEAD = 45;
-
-/** Optional period from the query string; the defaults are applied by the caller. */
-function parsePeriod(query: { from?: string; to?: string }): { from: string | null; to: string | null } {
-  const from = query.from ? parseDate(query.from)?.date : null;
-  const to = query.to ? parseDate(query.to)?.date : null;
-  if (from === undefined || to === undefined) throw new Error(DATE_ERROR);
-  if (from && to && from > to) throw new Error('from must not be after to');
-  return { from, to };
-}
-
-const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-/** Today in Brasília (UTC−3), the calendar the receivable dates use. */
-const today = () => new Date(Date.now() - BRAZIL_UTC_OFFSET_HOURS * 3600000).toISOString().slice(0, 10);
 
 /**
  * Receivables: aiqfome weekly payouts (expected per week vs. the payout the store records) and the card machine

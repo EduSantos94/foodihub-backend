@@ -144,6 +144,32 @@ export class SaleQueries {
     return row;
   }
 
+  /** How a customer buys (orders not cancelled): by channel, by payment method, and the products bought most. */
+  async customerHabits(storeId: string, customerId: string) {
+    const scope = `s.store_id = $1 AND s.customer_id = $2 AND s.status <> 'cancelled'`;
+    const [channels, payments, products] = await Promise.all([
+      this.saleRepository.query(
+        `SELECT COALESCE(si.origin, 'store') AS channel, COUNT(*)::int AS orders, SUM(s.total_amount) AS total
+           FROM sales s LEFT JOIN sale_integrations si ON si.sale_id = s.id
+          WHERE ${scope} GROUP BY 1 ORDER BY orders DESC, channel`,
+        [storeId, customerId]
+      ),
+      this.saleRepository.query(
+        `SELECT s.payment_method AS method, COUNT(*)::int AS orders
+           FROM sales s WHERE ${scope} GROUP BY 1 ORDER BY orders DESC, method`,
+        [storeId, customerId]
+      ),
+      this.saleRepository.query(
+        `SELECT i.product_id, (ARRAY_AGG(i.product_name ORDER BY s.sale_date DESC))[1] AS name,
+                SUM(i.quantity)::int AS quantity, COUNT(DISTINCT s.id)::int AS orders
+           FROM sales s JOIN sale_items i ON i.sale_id = s.id
+          WHERE ${scope} GROUP BY i.product_id ORDER BY quantity DESC, name LIMIT 5`,
+        [storeId, customerId]
+      ),
+    ]);
+    return { channels, payments, products };
+  }
+
   async updateSale(id: string, storeId: string, data: Partial<SaleModel>): Promise<SaleModel | null> {
     await this.saleRepository.update({ id, store_id: storeId }, data);
     return this.findSaleById(id, storeId);

@@ -385,10 +385,13 @@ Além de `page` e `limit`, aceita `search`. Cada palavra precisa aparecer no nom
 
 ```json
 "summary": { "orders": 12, "cancelled": 1, "total_spent": 480.5, "pending_amount": 40, "average_ticket": 40.04,
-             "first_order_at": "2025-03-02T15:00:00.000Z", "last_order_at": "2026-11-28T18:30:00.000Z" }
+             "first_order_at": "2025-03-02T15:00:00.000Z", "last_order_at": "2026-11-28T18:30:00.000Z",
+             "channels": [{ "channel": "aiqfome", "orders": 8, "total": 320 }, { "channel": "store", "orders": 4, "total": 160.5 }],
+             "payment_methods": [{ "method": "pix", "orders": 7 }, { "method": "cash", "orders": 5 }],
+             "top_products": [{ "product_id": "…", "name": "Cookie tradicional", "quantity": 14, "orders": 6 }] }
 ```
 
-`orders`, `total_spent`, `average_ticket` e as datas não contam os cancelados. `pending_amount` soma os pedidos não cancelados com pagamento pendente.
+`orders`, `total_spent`, `average_ticket` e as datas não contam os cancelados. `pending_amount` soma os pedidos não cancelados com pagamento pendente. Hábitos de compra, também sem os cancelados: `channels` (`store` = balcão/PDV, ou a origem da integração, como `aiqfome`), `payment_methods` (do mais usado ao menos usado) e `top_products` (até 5 produtos por quantidade; só pedidos com itens, então pedidos do aiqfome importados sem produtos não entram).
 
 Cada venda da lista traz `customer_name`, o nome do cliente vinculado, ou `null` se ele foi removido. A ordem é `sale_date` decrescente, com o id como desempate, para a rolagem infinita não repetir nem pular vendas.
 

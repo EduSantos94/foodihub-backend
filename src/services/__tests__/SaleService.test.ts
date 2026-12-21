@@ -55,6 +55,7 @@ describe('SaleService', () => {
       findAllByStore: vi.fn(),
       findCustomerNames: vi.fn().mockResolvedValue(new Map()),
       customerSummary: vi.fn(),
+      customerHabits: vi.fn(),
       updateSale: vi.fn(),
       cancelSale: vi.fn(),
     };
@@ -274,10 +275,21 @@ describe('SaleService', () => {
         orders: 3, cancelled: 1, total_spent: '100.00', pending_amount: '20.00',
         first_order_at: new Date('2026-01-01'), last_order_at: new Date('2026-03-01'),
       });
+      mockQueries.customerHabits.mockResolvedValue({
+        channels: [{ channel: 'aiqfome', orders: 2, total: '70.00' }, { channel: 'store', orders: 1, total: '30.00' }],
+        payments: [{ method: 'pix', orders: 2 }],
+        products: [{ product_id: 'p1', name: 'Cookie Teste', quantity: 5, orders: 2 }],
+      });
       mockQueries.findAllByStore.mockResolvedValue([[], 0]);
       const result = await service.listSales(storeId, { customer_id: customerId });
       expect(mockQueries.findCustomerById).toHaveBeenCalledWith(customerId, storeId);
-      expect(result.summary).toMatchObject({ orders: 3, cancelled: 1, total_spent: 100, pending_amount: 20, average_ticket: 33.33 });
+      expect(mockQueries.customerHabits).toHaveBeenCalledWith(storeId, customerId);
+      expect(result.summary).toMatchObject({
+        orders: 3, cancelled: 1, total_spent: 100, pending_amount: 20, average_ticket: 33.33,
+        channels: [{ channel: 'aiqfome', orders: 2, total: 70 }, { channel: 'store', orders: 1, total: 30 }],
+        payment_methods: [{ method: 'pix', orders: 2 }],
+        top_products: [{ product_id: 'p1', name: 'Cookie Teste', quantity: 5, orders: 2 }],
+      });
     });
 
     it('should answer not found for a customer of another store', async () => {

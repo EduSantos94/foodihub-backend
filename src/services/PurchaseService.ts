@@ -92,7 +92,15 @@ export class PurchaseService {
     const q = await this.ensureQueries();
     const purchase = await q.findPurchaseById(id, storeId);
     if (!purchase) throw new Error('Purchase not found');
-    return this.mapPurchase(purchase);
+    const result = this.mapPurchase(purchase);
+    // the details name each supply, so the screen does not need the whole supply list
+    const ids = (result.items ?? []).map((i) => i.supply_id);
+    const rows: { id: string; name: string; unit_measure: string }[] = ids.length
+      ? await (await createDataSource()).query('SELECT id, name, unit_measure FROM supplies WHERE store_id = $1 AND id = ANY($2::uuid[])', [storeId, ids])
+      : [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    result.items = result.items?.map((i) => ({ ...i, supply_name: byId.get(i.supply_id)?.name ?? null, unit_measure: byId.get(i.supply_id)?.unit_measure ?? null }));
+    return result;
   }
 
   async listPurchases(

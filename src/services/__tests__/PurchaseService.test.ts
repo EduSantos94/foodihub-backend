@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PurchaseService } from '../PurchaseService.js';
 
 vi.mock('../../database/connection.js', () => ({ createDataSource: vi.fn() }));
+import { createDataSource } from '../../database/connection.js';
 
 describe('PurchaseService', () => {
   let service: PurchaseService;
@@ -177,14 +178,19 @@ describe('PurchaseService', () => {
   });
 
   describe('getPurchase', () => {
-    it('should return purchase with items', async () => {
+    it('should return purchase with items, each with the supply name and unit', async () => {
       mockQueries.findPurchaseById.mockResolvedValue(mockPurchase);
       (service as any).queries = mockQueries;
+      const supplyId = mockPurchase.items[0].supply_id;
+      const query = vi.fn().mockResolvedValue([{ id: supplyId, name: 'Farinha', unit_measure: 'kg' }]);
+      vi.mocked(createDataSource).mockResolvedValue({ query } as any);
 
       const result = await service.getPurchase(mockPurchaseId, mockStoreId);
 
       expect(result.id).toBe(mockPurchaseId);
       expect(result.items).toHaveLength(1);
+      expect(result.items![0]).toMatchObject({ supply_name: 'Farinha', unit_measure: 'kg' });
+      expect(query.mock.calls[0][1]).toEqual([mockStoreId, [supplyId]]);
       expect(result.total_amount).toBe(55);
     });
 

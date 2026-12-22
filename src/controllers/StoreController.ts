@@ -7,6 +7,7 @@ import { recordAudit } from '../middleware/audit.js';
 import { UpdateStoreRequest } from '../types/index.js';
 import { invalidateAuthCache } from '../middleware/auth.js';
 import { pick } from '../utils/pick.js';
+import { isUuid } from '../utils/uuid.js';
 
 // A store admin edits contact data and the card machine settings; the CNPJ and the active flag are not theirs to change.
 const OWN_STORE_FIELDS = [
@@ -105,6 +106,26 @@ export class StoreController {
         page: req.query.page ? parseInt(req.query.page as string) : 1,
         limit: req.query.limit ? Math.min(parseInt(req.query.limit as string), 100) : 10,
         search: searchParam(req.query.search),
+      });
+      res.json({ success: true, ...result });
+    } catch (error) {
+      this.handleError(error, res);
+    }
+  }
+
+  /** Platform access history; `?store_id=` narrows it to one store (an invalid id lists nothing). */
+  async listAuditLogs(req: Request, res: Response): Promise<void> {
+    try {
+      const storeId = req.query.store_id;
+      if (storeId !== undefined && !isUuid(storeId)) {
+        res.json({ success: true, data: [], pagination: { page: 1, limit: 10, total: 0, total_pages: 0 } });
+        return;
+      }
+      const result = await this.storeService.listAuditLogs({
+        page: req.query.page ? parseInt(req.query.page as string) : 1,
+        limit: req.query.limit ? Math.min(parseInt(req.query.limit as string), 100) : 10,
+        search: searchParam(req.query.search),
+        store_id: storeId as string | undefined,
       });
       res.json({ success: true, ...result });
     } catch (error) {

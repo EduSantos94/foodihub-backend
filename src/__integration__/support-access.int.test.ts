@@ -4,6 +4,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { RUN, createTestStore, TestStore } from './helpers.js';
 import adminStoreRoutes from '../routes/admin.store.routes.js';
+import adminAuditRoutes from '../routes/admin.audit.routes.js';
 import productRoutes from '../routes/product.routes.js';
 import { auditSupportWrites } from '../middleware/audit.js';
 import { invalidateAuthCache } from '../middleware/auth.js';
@@ -55,6 +56,7 @@ describe.skipIf(!RUN)('support access: a platform admin enters another store (re
     app.use(express.json());
     app.use(auditSupportWrites);
     app.use('/api/admin/stores', adminStoreRoutes);
+    app.use('/api/admin/audit-logs', adminAuditRoutes);
     app.use('/api/products', productRoutes);
     server = app.listen(0);
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -107,6 +109,19 @@ describe.skipIf(!RUN)('support access: a platform admin enters another store (re
     const b = r.body.data.find((s: any) => s.id === storeB);
     expect(b.stats).toMatchObject({ revenue_30d: 50, sales_30d: 1, users_count: 0 });
     expect(Date.now() - new Date(b.stats.last_sale_at).getTime()).toBeLessThan(2 * 86_400_000); // B-1, not the cancelled one
+  });
+
+  it('lists the access history of a store, newest first, with the store and the person', async () => {
+    expect((await call('GET', '/api/admin/audit-logs', plainToken)).status).toBe(403);
+    const r = await call('GET', `/api/admin/audit-logs?store_id=${storeB}`, adminToken);
+    expect(r.body.data.map((l: any) => l.action)).toEqual(['LOGOUT', 'CREATE', 'LOGIN']);
+    expect(r.body.data[0]).toMatchObject({ store_id: storeB, store_name: 'Doceria Fictícia', user_name: 'Plataforma', entity_type: 'support_access' });
+    expect(r.body.pagination.total).toBe(3);
+    const found = await call('GET', `/api/admin/audit-logs?store_id=${storeB}&search=${encodeURIComponent('post produtos')}`, adminToken);
+    expect(found.body.data.map((l: any) => l.action)).toEqual([]);
+    const byPath = await call('GET', `/api/admin/audit-logs?store_id=${storeB}&search=${encodeURIComponent('POST products')}`, adminToken);
+    expect(byPath.body.data.map((l: any) => l.action)).toEqual(['CREATE']);
+    expect((await call('GET', '/api/admin/audit-logs?store_id=nao-e-uuid', adminToken)).body.data).toEqual([]);
   });
 
   it('revoking the platform flag, or deleting the store, cuts the acting token', async () => {

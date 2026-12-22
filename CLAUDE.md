@@ -23,7 +23,8 @@ npm run dev                 # tsx watch on src/server.ts (needs Postgres reachab
 npm run build               # tsc -> dist/ (also the type check; tests are excluded)
 npm test                    # unit tests (vitest, everything mocked, no DB)
 npx vitest run src/services/__tests__/SaleService.test.ts   # single file
-npm run test:integration    # real Postgres: docker `db` up + migrations applied; DB_HOST defaults to localhost
+npm run test:integration    # real Postgres, throwaway DB foodihub_inttest (TEST_DB_NAME to change); migrate it first:
+                            # DB_HOST=localhost DB_NAME=foodihub_inttest npm run migrate
 npm run migrate             # apply pending src/database/migrations/*.sql (tracked in table _migrations)
 npm run migrate:seed        # migrations + seeders
 npm run platform-admin -- email@x.com [--revoke]   # only way to set users.is_platform_admin
@@ -83,7 +84,7 @@ infinite scroll never repeats or skips a row. Return the names of related record
 ## Migrations
 
 Plain, idempotent SQL in `src/database/migrations/NNN_description.sql`, applied in numeric order. Use the next free
-number (currently after `029`, so `030`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
+number (currently after `030`, so `031`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
 (**never** `CREATE TYPE … ENUM`), `IF NOT EXISTS`, named constraints, soft delete via `deleted_at` and/or `active`.
 When you add a table, also add its Model **and** register it in the entity lists of both `database/connection.ts` and `database/migrate.ts`.
 

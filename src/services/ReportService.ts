@@ -4,6 +4,9 @@ import { ProfitReportResponse, ProfitSummary } from '../types/index.js';
 import { round2 } from './importCommon.js';
 import { addMonths, daysBetween, monthEnd, parsePeriod, proratedFixedCost, today } from './period.js';
 import { findFixedCostsMonthly } from '../database/queries/FixedCostQueries.js';
+import { IN_LAST_30_DAYS, localDate } from '../database/queries/salesSql.js';
+
+const SALE_DAY = localDate('s.sale_date');
 
 const num = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));
 const percent = (part: number, whole: number) => (whole > 0 ? round2((part / whole) * 100) : null);
@@ -49,11 +52,11 @@ export class ReportService {
         [storeId]
       ),
       this.query(
-        `SELECT to_char(created_at::date, 'YYYY-MM-DD') AS date, COUNT(*) AS total_sales, SUM(total_amount) AS revenue
-           FROM sales
-          WHERE store_id = $1 AND status <> 'cancelled' AND created_at >= CURRENT_DATE - INTERVAL '29 days'
-          GROUP BY created_at::date
-          ORDER BY created_at::date`,
+        `SELECT to_char(${SALE_DAY}, 'YYYY-MM-DD') AS date, COUNT(*) AS total_sales, SUM(s.total_amount) AS revenue
+           FROM sales s
+          WHERE s.store_id = $1 AND s.status <> 'cancelled' AND ${IN_LAST_30_DAYS}
+          GROUP BY 1
+          ORDER BY 1`,
         [storeId]
       ),
       this.query(

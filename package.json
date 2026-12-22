@@ -16,7 +16,7 @@
     "reset-password": "tsx src/database/reset-password.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:integration": "RUN_INTEGRATION=1 DB_HOST=${DB_HOST:-localhost} vitest run --config vitest.integration.config.ts"
+    "test:integration": "RUN_INTEGRATION=1 DB_HOST=${DB_HOST:-localhost} DB_NAME=${TEST_DB_NAME:-foodihub_inttest} vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "express": "^4.19.0",

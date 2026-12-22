@@ -11,6 +11,9 @@ export const TODAY = localDate("NOW() AT TIME ZONE 'UTC'");
 export const saleDayBetween = (from: string, to: string) =>
   `s.sale_date >= (${from})::date + INTERVAL '3 hours' AND s.sale_date < (${to})::date + INTERVAL '27 hours'`;
 
+/** "Últimos 30 dias" of the dashboard and reports: today and the 29 days before, by the sale's Brasília day. */
+export const IN_LAST_30_DAYS = saleDayBetween(`${TODAY} - 29`, TODAY);
+
 /**
  * A sale the card machine settles: paid by card and not cancelled. aiqfome orders paid online are left out
  * (that money comes in the aiqfome payout).

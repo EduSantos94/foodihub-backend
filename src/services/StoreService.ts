@@ -5,6 +5,7 @@ import { StoreModel } from '../database/models/StoreModel.js';
 import { UserModel } from '../database/models/UserModel.js';
 import { normalizeBrazilianFields } from '../utils/brazil.js';
 import { pick } from '../utils/pick.js';
+import { IN_LAST_30_DAYS } from '../database/queries/salesSql.js';
 import {
   CreateStoreRequest,
   UpdateStoreRequest,
@@ -138,8 +139,8 @@ export class StoreService {
     if (ids.length === 0) return new Map();
     const rows = await this.storeRepository!.query(
       `SELECT st.id,
-              COALESCE(SUM(s.total_amount) FILTER (WHERE s.sale_date >= NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days'), 0) AS revenue_30d,
-              COUNT(s.id) FILTER (WHERE s.sale_date >= NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days') AS sales_30d,
+              COALESCE(SUM(s.total_amount) FILTER (WHERE ${IN_LAST_30_DAYS}), 0) AS revenue_30d,
+              COUNT(s.id) FILTER (WHERE ${IN_LAST_30_DAYS}) AS sales_30d,
               MAX(s.sale_date) AS last_sale_at,
               (SELECT COUNT(*) FROM users u WHERE u.store_id = st.id AND u.deleted_at IS NULL) AS users_count
          FROM unnest($1::uuid[]) AS st(id)

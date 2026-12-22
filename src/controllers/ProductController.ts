@@ -7,6 +7,7 @@ import {
   CreateProductSizeRequest,
   UpdateProductSizeRequest,
   SetRecipeRequest,
+  ProductionRequest,
   SetPriceTiersRequest,
   PaginationQuery,
 } from '../types/index.js';
@@ -204,6 +205,15 @@ export class ProductController {
     try {
       const recipe = await this.productService.setRecipe(req.params.id, (req as any).user.store_id, req.body as SetRecipeRequest);
       res.json({ success: true, data: recipe, message: 'Recipe saved successfully' });
+    } catch (error) {
+      this.handleError(error, res);
+    }
+  }
+
+  async registerProduction(req: Request, res: Response): Promise<void> {
+    try {
+      const result = await this.productService.registerProduction(req.params.id, (req as any).user.store_id, req.body as ProductionRequest);
+      res.json({ success: true, data: result, message: 'Production registered successfully' });
     } catch (error) {
       this.handleError(error, res);
     }

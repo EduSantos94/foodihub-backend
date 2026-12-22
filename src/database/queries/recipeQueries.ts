@@ -79,3 +79,28 @@ export async function replaceRecipe(db: Sql, storeId: string, productId: string,
     [storeId, productId, lines.map((l) => l.supply_id), lines.map((l) => l.quantity)]
   );
 }
+
+/** Cost of one item in a size: the product cost times the size's recipe factor (null stays null). */
+export const sizedCost = (cost: number | null | undefined, factor: number | string = 1) => (cost == null ? null : round4(cost * Number(factor)));
+
+/**
+ * Takes the used quantities out of the supplies' stock, down to 0 at most (a production is never refused).
+ * Locks the rows first so `before` is the stock the update started from. Run it inside a transaction.
+ */
+export async function consumeSupplies(db: Sql, storeId: string, used: { supply_id: string; used: number }[]): Promise<Map<string, { before: number; amount: number }>> {
+  if (used.length === 0) return new Map();
+  const result = await db.query(
+    `WITH old AS (
+       SELECT id, amount FROM supplies WHERE store_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE
+     )
+     UPDATE supplies s SET amount = GREATEST(s.amount - x.used, 0), updated_at = NOW()
+       FROM UNNEST($2::uuid[], $3::numeric[]) AS x(id, used)
+       JOIN old ON old.id = x.id
+      WHERE s.id = x.id AND s.store_id = $1
+     RETURNING s.id, old.amount AS before, s.amount`,
+    [storeId, used.map((u) => u.supply_id), used.map((u) => u.used)]
+  );
+  // TypeORM returns [rows, rowCount] for UPDATE ... RETURNING on postgres
+  const rows: any[] = Array.isArray(result[0]) ? result[0] : result;
+  return new Map(rows.map((r) => [r.id as string, { before: Number(r.before), amount: Number(r.amount) }]));
+}

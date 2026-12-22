@@ -8,7 +8,7 @@ import { SaleQueries } from '../database/queries/SaleQueries.js';
 import { CustomerModel } from '../database/models/CustomerModel.js';
 import { ProductModel } from '../database/models/ProductModel.js';
 import { insertChunks } from '../database/queries/bulkInsert.js';
-import { findProductCosts, Sql } from '../database/queries/recipeQueries.js';
+import { findProductCosts, sizedCost, Sql } from '../database/queries/recipeQueries.js';
 import { findPriceTiers } from '../database/queries/priceTierQueries.js';
 import { quantityByProduct, unitPriceFor } from './pricing.js';
 import { isUuid } from '../utils/uuid.js';
@@ -90,7 +90,7 @@ export class SaleService {
     }
 
     // Validate each product belongs to the store, then build items with a snapshot of name and price
-    const lines: { item: CreateSaleItemRequest; product: ProductModel }[] = [];
+    const lines: { item: CreateSaleItemRequest; product: ProductModel; factor: number }[] = [];
     for (const item of data.items) {
       if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
         throw new Error('Item quantity must be a positive integer');
@@ -100,11 +100,13 @@ export class SaleService {
       if (!product) throw new Error('Product not found');
       if (!product.active) throw new Error(`Product "${product.name}" is inactive`);
 
+      let factor = 1;
       if (item.product_size_id) {
         const size = await q.findProductSize(item.product_size_id, product.id, storeId);
         if (!size) throw new Error('Product size not found');
+        factor = Number(size.recipe_factor ?? 1);
       }
-      lines.push({ item, product });
+      lines.push({ item, product, factor });
     }
 
     // The price comes from the product (by its price mode); only an 'open' product takes the price sent with the item
@@ -122,9 +124,9 @@ export class SaleService {
       };
     });
 
-    // Cost snapshot: a later purchase at another price must not change the cost of this sale
+    // Cost snapshot (recipe × size factor): a later purchase at another price must not change the cost of this sale
     const costs = await findProductCosts(await createDataSource(), storeId, items.map((i) => i.product_id!));
-    for (const i of items) i.unit_cost = costs.get(i.product_id!) ?? null;
+    items.forEach((i, n) => (i.unit_cost = sizedCost(costs.get(i.product_id!), lines[n].factor)));
 
     const subtotal = round2(items.reduce((sum, i) => sum + Number(i.total_price), 0));
     const total_amount = round2(subtotal - discount + tax);
@@ -741,7 +743,7 @@ export class SaleService {
     if (items.length > MAX_ORDER_ITEMS) throw new Error(`An order can have at most ${MAX_ORDER_ITEMS} items`);
     const q = await this.ensureQueries();
 
-    const wanted: { item: CreateSaleItemRequest; product: ProductModel; discount: number }[] = [];
+    const wanted: { item: CreateSaleItemRequest; product: ProductModel; discount: number; factor: number }[] = [];
     for (const item of items) {
       if (!item || typeof item.product_id !== 'string') throw new Error('Each item needs a product_id');
       if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new Error('Item quantity must be a positive integer');
@@ -751,11 +753,13 @@ export class SaleService {
       }
       const product = await q.findProductById(item.product_id, storeId);
       if (!product) throw new Error('Product not found');
+      let factor = 1;
       if (item.product_size_id) {
         const size = await q.findProductSize(item.product_size_id, product.id, storeId);
         if (!size) throw new Error('Product size not found');
+        factor = Number(size.recipe_factor ?? 1);
       }
-      wanted.push({ item, product, discount });
+      wanted.push({ item, product, discount, factor });
     }
 
     const ds = await createDataSource();
@@ -771,7 +775,7 @@ export class SaleService {
       const costs = await findProductCosts(m, storeId, wanted.map((w) => w.product.id));
       const priceOf = await this.pricer(m, storeId, wanted);
 
-      const rows: Partial<SaleItemModel>[] = wanted.map(({ item, product, discount }) => {
+      const rows: Partial<SaleItemModel>[] = wanted.map(({ item, product, discount, factor }) => {
         const old = before.get(keyOf(product.id, item.product_size_id));
         // a product deactivated after it went into the order can stay; it just cannot be added now
         if (!old && !product.active) throw new Error(`Product "${product.name}" is inactive`);
@@ -785,7 +789,7 @@ export class SaleService {
           product_name: old ? old.product_name : product.name,
           quantity: item.quantity,
           unit_price: unit,
-          unit_cost: old ? (old.unit_cost === null ? null : Number(old.unit_cost)) : costs.get(product.id) ?? null,
+          unit_cost: old ? (old.unit_cost === null ? null : Number(old.unit_cost)) : sizedCost(costs.get(product.id), factor),
           discount_percent: round2(discount),
           total_price: round2(unit * item.quantity * (1 - round2(discount) / 100)),
           notes: typeof item.notes === 'string' && item.notes.trim() ? item.notes.trim() : undefined,

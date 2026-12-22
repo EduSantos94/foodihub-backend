@@ -14,6 +14,7 @@ import { purchaseRoutes } from '../purchase.routes.js';
 import { saleRoutes } from '../sale.routes.js';
 import { withdrawalRoutes } from '../withdrawal.routes.js';
 import { receivableRoutes } from '../receivables.routes.js';
+import { fixedCostRoutes } from '../fixedCost.routes.js';
 
 // Reads the middleware chain of each route, so a route that loses its guard fails here
 type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: { name: string; handle: Function }[] } };
@@ -119,6 +120,10 @@ describe('route guards', () => {
     expect(routeInfo(productRoutes, 'put', '/:id/price-tiers').length).toBe(1);
   });
 
+  it('products: registering a production needs login only (staff produces too)', () => {
+    expect(routeInfo(productRoutes, 'post', '/:id/production').length).toBe(1);
+  });
+
   it.each([
     ['purchases', purchaseRoutes],
     ['sales', saleRoutes],
@@ -167,6 +172,21 @@ describe('route guards', () => {
     expect(routes.sort()).toEqual(
       ['get /', 'get /aiqfome-weeks', 'post /aiqfome-payouts', 'put /aiqfome-payouts/:id', 'delete /aiqfome-payouts/:id'].sort()
     );
+  });
+
+  it('fixed costs: everything needs login and admin/manager', () => {
+    const [first, second] = (fixedCostRoutes as any).stack;
+    expect(first.name).toBe('authenticateToken');
+    expect(second.route).toBeUndefined(); // router-level role check, before any route
+    const allowed = (role: string) => {
+      const next = vi.fn();
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+      second.handle({ user: { role } }, res, next);
+      return next.mock.calls.length === 1;
+    };
+    expect([allowed('admin'), allowed('manager'), allowed('staff')]).toEqual([true, true, false]);
+    const routes = ((fixedCostRoutes as any).stack as Layer[]).filter((l) => l.route).map((l) => `${Object.keys(l.route!.methods)[0]} ${l.route!.path}`);
+    expect(routes.sort()).toEqual(['get /', 'post /', 'put /:id', 'delete /:id'].sort());
   });
 
   it('server: only the import routes skip the global 100kb body parser', () => {

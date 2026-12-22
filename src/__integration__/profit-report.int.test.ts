@@ -95,6 +95,10 @@ describe.skipIf(!RUN)('profit report: revenue, cost snapshot, aiqfome commission
       profit: 181.28,
       margin_percent: 78.82,
       products_margin_percent: 69.05,
+      // no fixed costs registered
+      fixed_costs: 0,
+      fixed_costs_monthly: 0,
+      profit_after_fixed: 181.28,
     });
   });
 
@@ -109,12 +113,12 @@ describe.skipIf(!RUN)('profit report: revenue, cost snapshot, aiqfome commission
   it('returns the 6 months ending in the month of to, with zero rows for months without sales', async () => {
     const r = await service.profit(t.storeId, { from: '2026-11-01', to: '2026-11-30' });
     expect(r.by_month).toEqual([
-      { month: '2026-06', revenue: 0, cost: 0, fees: 0, profit: 0 },
-      { month: '2026-07', revenue: 0, cost: 0, fees: 0, profit: 0 },
-      { month: '2026-08', revenue: 30, cost: 0, fees: 0, profit: 30 },
-      { month: '2026-09', revenue: 0, cost: 0, fees: 0, profit: 0 },
-      { month: '2026-10', revenue: 0, cost: 0, fees: 0, profit: 0 },
-      { month: '2026-11', revenue: 230, cost: 32.5, fees: 16.22, profit: 181.28 },
+      { month: '2026-06', revenue: 0, cost: 0, fees: 0, profit: 0, fixed_costs: 0, profit_after_fixed: 0 },
+      { month: '2026-07', revenue: 0, cost: 0, fees: 0, profit: 0, fixed_costs: 0, profit_after_fixed: 0 },
+      { month: '2026-08', revenue: 30, cost: 0, fees: 0, profit: 30, fixed_costs: 0, profit_after_fixed: 30 },
+      { month: '2026-09', revenue: 0, cost: 0, fees: 0, profit: 0, fixed_costs: 0, profit_after_fixed: 0 },
+      { month: '2026-10', revenue: 0, cost: 0, fees: 0, profit: 0, fixed_costs: 0, profit_after_fixed: 0 },
+      { month: '2026-11', revenue: 230, cost: 32.5, fees: 16.22, profit: 181.28, fixed_costs: 0, profit_after_fixed: 181.28 },
     ]);
   });
 
@@ -123,7 +127,7 @@ describe.skipIf(!RUN)('profit report: revenue, cost snapshot, aiqfome commission
     expect(last.summary).toMatchObject({ sales: 1, revenue: 25, cost: 6.5 });
     const next = await service.profit(t.storeId, { from: '2026-12-01', to: '2026-12-01' });
     expect(next.summary).toMatchObject({ sales: 1, revenue: 100, revenue_without_cost: 100 });
-    expect(next.by_month.at(-1)).toEqual({ month: '2026-12', revenue: 100, cost: 0, fees: 0, profit: 100 });
+    expect(next.by_month.at(-1)).toEqual({ month: '2026-12', revenue: 100, cost: 0, fees: 0, profit: 100, fixed_costs: 0, profit_after_fixed: 100 });
   });
 
   it('keeps each store to its own sales', async () => {

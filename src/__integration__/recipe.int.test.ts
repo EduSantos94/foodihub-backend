@@ -93,7 +93,7 @@ describe.skipIf(!RUN)('product recipe ("ficha técnica"): cost, markup and the c
     await products.setRecipe(cookie, t.storeId, { items: [{ supply_id: box, quantity: 1 }] });
     await expect(supplies.deleteSupply(box, t.storeId)).rejects.toThrow('deactivate it instead');
     const empty = await products.setRecipe(cookie, t.storeId, { items: [], markup_percent: null });
-    expect(empty).toEqual({ items: [], cost: null, markup_percent: null });
+    expect(empty).toEqual({ items: [], cost: null, markup_percent: null, size_costs: [] });
     expect(await products.getProduct(cookie, t.storeId)).toMatchObject({ has_recipe: false, cost: null });
   });
 });

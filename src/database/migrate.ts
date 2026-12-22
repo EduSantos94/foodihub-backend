@@ -14,6 +14,7 @@ import { CategoryModel } from './models/CategoryModel.js';
 import { CustomerModel } from './models/CustomerModel.js';
 import { SupplierModel } from './models/SupplierModel.js';
 import { OwnerWithdrawalModel } from './models/OwnerWithdrawalModel.js';
+import { FixedCostModel } from './models/FixedCostModel.js';
 import { MarketplacePayoutModel } from './models/MarketplacePayoutModel.js';
 import { ImageModel } from './models/ImageModel.js';
 import { SupplyModel } from './models/SupplyModel.js';
@@ -44,7 +45,7 @@ const AppDataSource = new DataSource({
   database: process.env.DB_NAME || 'foodihub',
   synchronize: false,
   logging: false,
-  entities: [StoreModel, UserModel, AuditLogModel, ProductModel, ProductSizeModel, ProductSupplyModel, ProductPriceTierModel, CategoryModel, CustomerModel, SupplierModel, ImageModel, SupplyModel, PurchaseModel, PurchaseItemModel, SaleModel, SaleItemModel, SaleIntegrationModel, IntegrationModel, WebhookModel, WebhookEventModel, OwnerWithdrawalModel, MarketplacePayoutModel],
+  entities: [StoreModel, UserModel, AuditLogModel, ProductModel, ProductSizeModel, ProductSupplyModel, ProductPriceTierModel, CategoryModel, CustomerModel, SupplierModel, ImageModel, SupplyModel, PurchaseModel, PurchaseItemModel, SaleModel, SaleItemModel, SaleIntegrationModel, IntegrationModel, WebhookModel, WebhookEventModel, OwnerWithdrawalModel, MarketplacePayoutModel, FixedCostModel],
 });
 
 async function ensureMigrationsTable(queryRunner: any): Promise<void> {

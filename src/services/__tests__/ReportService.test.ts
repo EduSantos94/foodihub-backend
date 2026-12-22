@@ -51,6 +51,7 @@ describe('ReportService', () => {
       const sep = month('2026-09', { sales: 1, revenue: '50.00', cost: '10', revenue_with_cost: '50.00' });
       query.mockImplementation(async (sql: string, params: unknown[]) => {
         if (sql.includes('sale_items i ON i.sale_id = s.id')) return [{ product_id: 'p1', name: 'Bolo de pote', quantity: 4, revenue: '60.00', cost: '18.4000', has_cost: true }];
+        if (sql.includes('FROM fixed_costs')) return [{ total: '3100.00' }];
         return params[1] === '2026-12-01' ? [dec] : [sep, dec];
       });
 
@@ -60,18 +61,27 @@ describe('ReportService', () => {
       expect(r.summary).toEqual({
         sales: 3, revenue: 200, cost: 45.5, revenue_with_cost: 150, revenue_without_cost: 50,
         marketplace_fees: 12.3, card_fees: 2.46, profit: 139.74, margin_percent: 69.87, products_margin_percent: 69.67,
+        // 21 of the 31 days of December
+        fixed_costs: 2100, fixed_costs_monthly: 3100, profit_after_fixed: -1960.26,
       });
       expect(r.by_product).toEqual([{ product_id: 'p1', name: 'Bolo de pote', quantity: 4, revenue: 60, cost: 18.4, profit: 41.6, margin_percent: 69.33, has_cost: true }]);
       expect(r.by_month.map((m) => m.month)).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
-      expect(r.by_month[0]).toEqual({ month: '2026-07', revenue: 0, cost: 0, fees: 0, profit: 0 });
-      expect(r.by_month[2]).toEqual({ month: '2026-09', revenue: 50, cost: 10, fees: 0, profit: 40 });
-      expect(r.by_month[5]).toEqual({ month: '2026-12', revenue: 200, cost: 45.5, fees: 14.76, profit: 139.74 });
+      expect(r.by_month[0]).toEqual({ month: '2026-07', revenue: 0, cost: 0, fees: 0, profit: 0, fixed_costs: 3100, profit_after_fixed: -3100 });
+      expect(r.by_month[2]).toEqual({ month: '2026-09', revenue: 50, cost: 10, fees: 0, profit: 40, fixed_costs: 3100, profit_after_fixed: -3060 });
+      // the month of `to` only counts up to `to`
+      expect(r.by_month[5]).toEqual({ month: '2026-12', revenue: 200, cost: 45.5, fees: 14.76, profit: 139.74, fixed_costs: 2100, profit_after_fixed: -1960.26 });
       // The window of the months starts on the first day of the oldest one
       expect(query.mock.calls.map(([, params]) => params.slice(0, 3))).toContainEqual(['store-1', '2026-07-01', '2026-12-21']);
       for (const [sql, params] of query.mock.calls) {
-        expect(sql).toContain('s.store_id = $1');
+        expect(sql).toMatch(/\bstore_id = \$1/);
         expect(params[0]).toBe('store-1');
       }
+    });
+
+    it('without fixed costs, profit after fixed is the profit', async () => {
+      query.mockImplementation(async (sql: string) => (sql.includes('FROM fixed_costs') ? [{ total: '0' }] : [month('2026-12', { revenue: '100.00' })]));
+      const r = await new ReportService().profit('store-1', { from: '2026-12-01', to: '2026-12-31' });
+      expect(r.summary).toMatchObject({ profit: 100, fixed_costs: 0, fixed_costs_monthly: 0, profit_after_fixed: 100 });
     });
 
     it('has null margins and no negative revenue without cost when there is no revenue', async () => {

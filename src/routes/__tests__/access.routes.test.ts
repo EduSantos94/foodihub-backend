@@ -2,6 +2,7 @@ import { IMPORT_PATH } from '../../utils/importPath.js';
 import { describe, it, expect, vi } from 'vitest';
 import storeRoutes from '../store.routes.js';
 import adminStoreRoutes from '../admin.store.routes.js';
+import adminAuditRoutes from '../admin.audit.routes.js';
 import { categoryRoutes } from '../category.routes.js';
 import userRoutes from '../user.routes.js';
 import authRoutes from '../auth.routes.js';
@@ -52,6 +53,14 @@ describe('route guards', () => {
     expect(routes.sort()).toEqual(
       ['delete /:id', 'get /', 'patch /:id/activate', 'patch /:id/deactivate', 'post /:id/enter', 'post /exit', 'put /:id'].sort()
     );
+  });
+
+  it('admin audit logs: login and the platform administrator flag, read only', () => {
+    const [first, second] = (adminAuditRoutes as any).stack;
+    expect(first.name).toBe('authenticateToken');
+    expect(second.name).toBe('requirePlatformAdmin');
+    const routes = ((adminAuditRoutes as any).stack as Layer[]).filter((l) => l.route).map((l) => `${Object.keys(l.route!.methods)[0]} ${l.route!.path}`);
+    expect(routes).toEqual(['get /']);
   });
 
   it('admin stores: entering and leaving a store sit behind the same guards, /exit before the /:id routes', () => {

@@ -61,6 +61,21 @@ export interface StoreStats {
   users_count: number;
 }
 
+/** One row of the platform's access history (`audit_logs`): who did what, in which store. */
+export interface AuditLogEntry {
+  id: string;
+  created_at: Date;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  description: string | null;
+  ip_address: string | null;
+  store_id: string;
+  store_name: string | null;
+  user_name: string | null;
+  user_email: string | null;
+}
+
 // ==================== User ====================
 export interface CreateUserRequest {
   email: string;

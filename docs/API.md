@@ -328,6 +328,17 @@ Erro: **400** `Not inside another store` quando o token não tem `acting_as`.
 Com token de acesso, qualquer rota responde **401** se o usuário deixou de ser admin da plataforma ou a loja alvo foi excluída
 (conferido com cache de 15 s). Entrada, saída e cada escrita 2xx ficam em `audit_logs` (sem o corpo da requisição).
 
+### Histórico de acessos
+
+```http
+GET /api/admin/audit-logs?page=1&limit=10&search=&store_id=
+Authorization: Bearer <token>
+```
+
+Só admin da plataforma. Lista `audit_logs` do mais novo para o mais antigo. `store_id` filtra uma loja (id inválido = lista
+vazia); `search` procura no nome da loja, no nome e e-mail da pessoa, na descrição e no tipo. Cada item:
+`{ id, created_at, action, entity_type, entity_id, description, ip_address, store_id, store_name, user_name, user_email }`.
+
 ---
 
 ## 🛵 Importação de pedidos do aiqfome

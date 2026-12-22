@@ -6,6 +6,7 @@ import { UserModel } from '../database/models/UserModel.js';
 import { normalizeBrazilianFields } from '../utils/brazil.js';
 import { pick } from '../utils/pick.js';
 import { IN_LAST_30_DAYS } from '../database/queries/salesSql.js';
+import { AuditLogModel } from '../database/models/AuditLogModel.js';
 import {
   CreateStoreRequest,
   UpdateStoreRequest,
@@ -13,6 +14,7 @@ import {
   PaginatedResponse,
   PaginationQuery,
   StoreStats,
+  AuditLogEntry,
 } from '../types/index.js';
 
 const CARD_DAYS_FIELDS = ['card_debit_days', 'card_credit_days'] as const;
@@ -132,6 +134,33 @@ export class StoreService {
       data: stores.map((s) => ({ ...this.mapToResponse(s), stats: stats.get(s.id) })),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },
     };
+  }
+
+  /**
+   * The platform's access history (support access in and out, and each change made inside a store), newest first.
+   * `store_id` narrows it to one store; the search looks at the store, the person and the description.
+   */
+  async listAuditLogs(query: PaginationQuery & { store_id?: string }): Promise<PaginatedResponse<AuditLogEntry>> {
+    await this.ensureRepositories();
+    const page = query.page || 1;
+    const limit = query.limit || 10;
+    const userName = "CONCAT_WS(' ', u.first_name, u.last_name)";
+    const qb = this.storeRepository!.manager.createQueryBuilder(AuditLogModel, 'l')
+      .leftJoin(StoreModel, 'st', 'st.id = l.store_id')
+      .leftJoin(UserModel, 'u', 'u.id = l.user_id');
+    if (query.store_id) qb.andWhere('l.store_id = :storeId', { storeId: query.store_id });
+    applySearch(qb, query.search, ['st.name', userName, 'u.email', 'l.description', 'l.entity_type']);
+    const total = await qb.getCount();
+    const rows = await qb
+      .select(['l.id AS id', 'l.created_at AS created_at', 'l.action AS action', 'l.entity_type AS entity_type', 'l.entity_id AS entity_id',
+        'l.description AS description', 'l.ip_address AS ip_address', 'l.store_id AS store_id', 'st.name AS store_name',
+        `NULLIF(${userName}, '') AS user_name`, 'u.email AS user_email'])
+      .orderBy('l.created_at', 'DESC')
+      .addOrderBy('l.id', 'DESC')
+      .offset((page - 1) * limit)
+      .limit(limit)
+      .getRawMany();
+    return { data: rows, pagination: { page, limit, total, total_pages: Math.ceil(total / limit) } };
   }
 
   /** Sales of the last 30 days (not cancelled), last sale and users of each store, in one query for the page. */

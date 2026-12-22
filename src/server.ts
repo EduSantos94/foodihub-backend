@@ -6,6 +6,7 @@ import { initializeDatabase } from './database/connection.js';
 import authRoutes from './routes/auth.routes.js';
 import storeRoutes from './routes/store.routes.js';
 import adminStoreRoutes from './routes/admin.store.routes.js';
+import adminAuditRoutes from './routes/admin.audit.routes.js';
 import userRoutes from './routes/user.routes.js';
 import productRoutes from './routes/product.routes.js';
 import { categoryRoutes } from './routes/category.routes.js';
@@ -59,6 +60,7 @@ app.get('/health', (req, res) => {
 app.use('/auth', authRoutes);
 app.use('/api/stores', storeRoutes);
 app.use('/api/admin/stores', adminStoreRoutes);
+app.use('/api/admin/audit-logs', adminAuditRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/categories', categoryRoutes);

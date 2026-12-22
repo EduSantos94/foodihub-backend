@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
 import { searchParam } from '../utils/search.js';
 import { StoreService } from '../services/StoreService.js';
+import { AuthService } from '../services/AuthService.js';
+import { AuditAction } from '../database/models/AuditLogModel.js';
+import { recordAudit } from '../middleware/audit.js';
 import { UpdateStoreRequest } from '../types/index.js';
 import { invalidateAuthCache } from '../middleware/auth.js';
 import { pick } from '../utils/pick.js';
@@ -11,12 +14,44 @@ const OWN_STORE_FIELDS = [
   'card_debit_days', 'card_debit_fee_percent', 'card_credit_days', 'card_credit_fee_percent',
 ] as const;
 const ANY_STORE_FIELDS = [...OWN_STORE_FIELDS, 'document'] as const;
+/** The user's own store, also while a platform admin is inside another one. */
+const homeStoreId = (req: Request) => (req as any).user.acting_as?.home_store_id ?? (req as any).user.store_id;
 
 export class StoreController {
   private storeService: StoreService;
+  private authService: AuthService;
 
   constructor() {
     this.storeService = new StoreService();
+    this.authService = new AuthService();
+  }
+
+  /** Support access: a platform admin gets a 2 h token as admin of another store. Logged, never told to the store. */
+  async enterStore(req: Request, res: Response): Promise<void> {
+    try {
+      const result = await this.authService.enterStore((req as any).user, req.params.id);
+      const storeId = result.user.acting_as!.store_id;
+      await recordAudit(req, {
+        action: AuditAction.LOGIN, entity_type: 'support_access', entity_id: storeId, store_id: storeId,
+        description: 'Platform administrator entered the store',
+      });
+      res.json({ success: true, data: result, message: 'Entered the store' });
+    } catch (error) {
+      this.handleError(error, res);
+    }
+  }
+
+  async exitStore(req: Request, res: Response): Promise<void> {
+    try {
+      const result = await this.authService.exitStore((req as any).user);
+      await recordAudit(req, {
+        action: AuditAction.LOGOUT, entity_type: 'support_access', entity_id: (req as any).user.store_id,
+        description: 'Platform administrator left the store',
+      });
+      res.json({ success: true, data: result, message: 'Back to your store' });
+    } catch (error) {
+      this.handleError(error, res);
+    }
   }
 
   async getStore(req: Request, res: Response): Promise<void> {
@@ -90,7 +125,7 @@ export class StoreController {
   async deactivateStore(req: Request, res: Response): Promise<void> {
     try {
       const { id } = req.params;
-      if (id === (req as any).user.store_id) throw new Error('You cannot deactivate your own store');
+      if (id === homeStoreId(req)) throw new Error('You cannot deactivate your own store');
       const store = await this.storeService.deactivateStore(id);
       invalidateAuthCache();
       res.json({
@@ -106,7 +141,7 @@ export class StoreController {
   async deleteStore(req: Request, res: Response): Promise<void> {
     try {
       const { id } = req.params;
-      if (id === (req as any).user.store_id) throw new Error('You cannot delete your own store');
+      if (id === homeStoreId(req)) throw new Error('You cannot delete your own store');
       await this.storeService.softDeleteStore(id);
       invalidateAuthCache();
       res.json({

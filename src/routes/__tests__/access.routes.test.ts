@@ -49,7 +49,16 @@ describe('route guards', () => {
     expect(first.name).toBe('authenticateToken');
     expect(second.name).toBe('requirePlatformAdmin');
     const routes = ((adminStoreRoutes as any).stack as Layer[]).filter((l) => l.route).map((l) => `${Object.keys(l.route!.methods)[0]} ${l.route!.path}`);
-    expect(routes.sort()).toEqual(['delete /:id', 'get /', 'patch /:id/activate', 'patch /:id/deactivate', 'put /:id'].sort());
+    expect(routes.sort()).toEqual(
+      ['delete /:id', 'get /', 'patch /:id/activate', 'patch /:id/deactivate', 'post /:id/enter', 'post /exit', 'put /:id'].sort()
+    );
+  });
+
+  it('admin stores: entering and leaving a store sit behind the same guards, /exit before the /:id routes', () => {
+    expect(routeInfo(adminStoreRoutes, 'post', '/:id/enter').length).toBe(1); // only the handler: guards are router-level
+    expect(routeInfo(adminStoreRoutes, 'post', '/exit').length).toBe(1);
+    const paths = ((adminStoreRoutes as any).stack as Layer[]).filter((l) => l.route).map((l) => l.route!.path);
+    expect(paths.indexOf('/exit')).toBeLessThan(paths.findIndex((p) => p.startsWith('/:id')));
   });
 
   it('categories: reads for everyone, writes need a role check', () => {

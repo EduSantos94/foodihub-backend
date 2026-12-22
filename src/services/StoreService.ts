@@ -11,6 +11,7 @@ import {
   StoreResponse,
   PaginatedResponse,
   PaginationQuery,
+  StoreStats,
 } from '../types/index.js';
 
 const CARD_DAYS_FIELDS = ['card_debit_days', 'card_credit_days'] as const;
@@ -125,10 +126,33 @@ export class StoreService {
       .skip((page - 1) * limit)
       .take(limit)
       .getManyAndCount();
+    const stats = await this.statsByStore(stores.map((s) => s.id));
     return {
-      data: stores.map((s) => this.mapToResponse(s)),
+      data: stores.map((s) => ({ ...this.mapToResponse(s), stats: stats.get(s.id) })),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },
     };
+  }
+
+  /** Sales of the last 30 days (not cancelled), last sale and users of each store, in one query for the page. */
+  private async statsByStore(ids: string[]): Promise<Map<string, StoreStats>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.storeRepository!.query(
+      `SELECT st.id,
+              COALESCE(SUM(s.total_amount) FILTER (WHERE s.sale_date >= NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days'), 0) AS revenue_30d,
+              COUNT(s.id) FILTER (WHERE s.sale_date >= NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days') AS sales_30d,
+              MAX(s.sale_date) AS last_sale_at,
+              (SELECT COUNT(*) FROM users u WHERE u.store_id = st.id AND u.deleted_at IS NULL) AS users_count
+         FROM unnest($1::uuid[]) AS st(id)
+         LEFT JOIN sales s ON s.store_id = st.id AND s.status <> 'cancelled'
+        GROUP BY st.id`,
+      [ids]
+    );
+    return new Map(rows.map((r: any) => [r.id, {
+      revenue_30d: Number(r.revenue_30d),
+      sales_30d: Number(r.sales_30d),
+      last_sale_at: r.last_sale_at ?? null,
+      users_count: Number(r.users_count),
+    }]));
   }
 
   async activateStore(id: string): Promise<StoreResponse> {

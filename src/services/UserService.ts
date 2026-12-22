@@ -87,6 +87,12 @@ export class UserService {
     });
   }
 
+  /** Any store: only for the logged user's own record (support access). */
+  async findUserById(id: string): Promise<UserModel | null> {
+    await this.ensureRepository();
+    return this.userRepository!.findOne({ where: { id } });
+  }
+
   async updateUser(
     id: string,
     storeId: string,

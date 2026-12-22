@@ -1,5 +1,5 @@
 import { Repository, Between } from 'typeorm';
-import { AuditLogModel, AuditAction, AuditStatus } from '../models/AuditLogModel';
+import { AuditLogModel, AuditAction, AuditStatus } from '../models/AuditLogModel.js';
 
 export class AuditLogQueries {
   constructor(private repository: Repository<AuditLogModel>) {}

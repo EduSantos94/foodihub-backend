@@ -289,6 +289,47 @@ Authorization: Bearer <token>
 
 ---
 
+## 🛟 Admin da plataforma: lojas e acesso de suporte
+
+Tudo em `/api/admin/stores` exige login **e** `users.is_platform_admin` (conferido no banco; senão **403**).
+
+### Listar lojas com números
+
+`GET /api/admin/stores?page=&limit=&search=`: cada item é a loja mais
+
+```json
+"stats": { "revenue_30d": 1250.5, "sales_30d": 42, "last_sale_at": "2026-12-21T15:03:00.000Z", "users_count": 3 }
+```
+
+Faturamento e vendas: últimos 30 dias pelo `sale_date`, sem canceladas. `last_sale_at`: última venda não cancelada, ou `null`.
+
+### Entrar numa loja
+
+```http
+POST /api/admin/stores/:id/enter
+Authorization: Bearer <token>
+```
+
+Resposta no mesmo formato do login: `{ success, data: { access_token, user } }`, com `user.role = "admin"` e
+`user.acting_as = { home_store_id, store_id, store_name }`. O token vale **2 h**, com payload
+`{ id, email, store_id: <loja alvo>, role: "admin", acting_as }`. Entrar estando já em outra loja mantém o `home_store_id` original.
+Erros: **404** `Store not found` (inexistente, excluída ou id inválido). Loja desativada pode ser aberta.
+
+### Voltar para a própria loja
+
+```http
+POST /api/admin/stores/exit
+Authorization: Bearer <token de acesso>
+```
+
+Mesmo formato do login, sem `acting_as`: token normal (24 h) da loja do próprio usuário, com loja e papel lidos do banco.
+Erro: **400** `Not inside another store` quando o token não tem `acting_as`.
+
+Com token de acesso, qualquer rota responde **401** se o usuário deixou de ser admin da plataforma ou a loja alvo foi excluída
+(conferido com cache de 15 s). Entrada, saída e cada escrita 2xx ficam em `audit_logs` (sem o corpo da requisição).
+
+---
+
 ## 🛵 Importação de pedidos do aiqfome
 
 ### Importar o relatório de pedidos

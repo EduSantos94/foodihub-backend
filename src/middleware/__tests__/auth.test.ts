@@ -161,6 +161,25 @@ describe('authenticateToken (account must still be active)', () => {
     expect(res.status).toHaveBeenCalledWith(401);
   });
 
+  it('should check a support access token against the platform flag and the target store, cached apart', async () => {
+    const acting = 'Bearer ' + sign({ id: 'u5', store_id: 'store-b', role: 'admin', acting_as: { home_store_id: 'home', store_id: 'store-b' } });
+    query.mockResolvedValue([{ ...active, is_platform_admin: true, acting_store_ok: true }]);
+    expect((await run(acting)).next).toHaveBeenCalled();
+    expect(query.mock.calls[0][1]).toEqual(['u5', 'store-b']);
+
+    for (const row of [{ is_platform_admin: false, acting_store_ok: true }, { is_platform_admin: true, acting_store_ok: false }]) {
+      invalidateAuthCache('u5');
+      query.mockResolvedValue([{ ...active, ...row }]);
+      const { res, next } = await run(acting);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    }
+
+    // A normal token of the same user does not need the platform flag
+    query.mockResolvedValue([{ ...active, is_platform_admin: false, acting_store_ok: false }]);
+    expect((await run('Bearer ' + sign({ id: 'u5', store_id: 'home', role: 'staff' }))).next).toHaveBeenCalled();
+  });
+
   it('should fail closed (503) when the database cannot be reached', async () => {
     query.mockRejectedValue(new Error('db down'));
     const { res, next } = await run('Bearer ' + sign({ id: 'u1' }));

@@ -101,6 +101,53 @@ describe('AuthService', () => {
     });
   });
 
+  describe('support access (enter / exit a store)', () => {
+    const STORE_B = '11111111-1111-4111-8111-111111111111';
+    const admin = { id: 'u1', email: 'plataforma@x.co', store_id: 'home', role: 'staff', active: true, is_platform_admin: true };
+
+    beforeEach(() => {
+      users.findUserById = vi.fn().mockResolvedValue(admin);
+      stores.getStoreById = vi.fn().mockResolvedValue({ id: STORE_B, name: 'Loja Beta' });
+    });
+
+    it('enter: a 2 h admin token for the target store, with acting_as in the token and in the user', async () => {
+      const r = await service.enterStore({ id: 'u1', store_id: 'home' }, STORE_B);
+      const acting_as = { home_store_id: 'home', store_id: STORE_B, store_name: 'Loja Beta' };
+      expect(r.user).toMatchObject({ id: 'u1', role: 'admin', is_platform_admin: true, acting_as });
+      const token = service.verifyToken(r.access_token);
+      expect(token).toMatchObject({ id: 'u1', email: 'plataforma@x.co', store_id: STORE_B, role: 'admin', acting_as });
+      expect(token.exp - token.iat).toBe(2 * 3600);
+    });
+
+    it('enter: keeps the original home store when switching from inside another store', async () => {
+      const r = await service.enterStore({ id: 'u1', store_id: 'other', acting_as: { home_store_id: 'home' } }, STORE_B);
+      expect(r.user.acting_as!.home_store_id).toBe('home');
+    });
+
+    it('enter: an invalid id or a missing store is "Store not found"', async () => {
+      await expect(service.enterStore({ id: 'u1' }, 'not-a-uuid')).rejects.toThrow('Store not found');
+      expect(stores.getStoreById).not.toHaveBeenCalled();
+      stores.getStoreById.mockRejectedValue(new Error('Store not found'));
+      await expect(service.enterStore({ id: 'u1' }, STORE_B)).rejects.toThrow('Store not found');
+    });
+
+    it('exit: a normal 24 h token of the own store, with store and role read from the database', async () => {
+      const r = await service.exitStore({ id: 'u1', store_id: STORE_B, role: 'admin', acting_as: { home_store_id: 'home' } });
+      expect(r.user.acting_as).toBeUndefined();
+      expect(r.user.role).toBe('staff');
+      const token = service.verifyToken(r.access_token);
+      expect(token).toMatchObject({ id: 'u1', store_id: 'home', role: 'staff' });
+      expect(token.acting_as).toBeUndefined();
+      expect(token.exp - token.iat).toBe(24 * 3600);
+    });
+
+    it('exit: refuses a token that is not inside another store, and an inactive user', async () => {
+      await expect(service.exitStore({ id: 'u1', store_id: 'home' })).rejects.toThrow('Not inside another store');
+      users.findUserById.mockResolvedValue({ ...admin, active: false });
+      await expect(service.exitStore({ id: 'u1', acting_as: {} })).rejects.toThrow('inactive');
+    });
+  });
+
   it('should refuse to start in production without JWT_SECRET', () => {
     const { JWT_SECRET, NODE_ENV } = process.env;
     delete process.env.JWT_SECRET;

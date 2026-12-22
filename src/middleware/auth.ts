@@ -17,25 +17,32 @@ const authCache = new Map<string, { active: boolean; until: number }>();
 
 /** Forget the cached state of one user (after deactivating them) or of everybody. */
 export const invalidateAuthCache = (userId?: string): void => {
-  if (userId) authCache.delete(userId);
-  else authCache.clear();
+  if (!userId) return authCache.clear();
+  for (const key of authCache.keys()) if (key === userId || key.startsWith(`${userId}:`)) authCache.delete(key);
 };
 
-async function isAccountActive(userId: string): Promise<boolean> {
-  const cached = authCache.get(userId);
+/**
+ * With a support access token (`actingStoreId`), the user must also still be a platform admin and the
+ * store they are acting in must not be deleted (a deactivated store can still be opened, for support).
+ */
+async function isAccountActive(userId: string, actingStoreId?: string): Promise<boolean> {
+  const key = actingStoreId ? `${userId}:${actingStoreId}` : userId;
+  const cached = authCache.get(key);
   if (cached && cached.until > Date.now()) return cached.active;
 
   const ds = await createDataSource();
   const rows = await ds.query(
-    `SELECT u.active AS user_active, s.active AS store_active, s.deleted_at AS store_deleted
+    `SELECT u.active AS user_active, u.is_platform_admin, s.active AS store_active, s.deleted_at AS store_deleted,
+            EXISTS (SELECT 1 FROM stores t WHERE t.id = $2 AND t.deleted_at IS NULL) AS acting_store_ok
        FROM users u JOIN stores s ON s.id = u.store_id
       WHERE u.id = $1 AND u.deleted_at IS NULL`,
-    [userId]
+    [userId, actingStoreId ?? null]
   );
   const row = rows[0];
-  const active = !!row && row.user_active === true && row.store_active !== false && row.store_deleted === null;
+  const active = !!row && row.user_active === true && row.store_active !== false && row.store_deleted === null
+    && (!actingStoreId || (row.is_platform_admin === true && row.acting_store_ok === true));
 
-  authCache.set(userId, { active, until: Date.now() + AUTH_CACHE_TTL_MS });
+  authCache.set(key, { active, until: Date.now() + AUTH_CACHE_TTL_MS });
   return active;
 }
 
@@ -81,7 +88,7 @@ export const authenticateToken = async (
   }
 
   try {
-    if (!decoded.id || !(await isAccountActive(decoded.id))) {
+    if (!decoded.id || !(await isAccountActive(decoded.id, decoded.acting_as ? decoded.store_id : undefined))) {
       return res.status(401).json({
         success: false,
         error: 'Account is inactive or no longer exists',

@@ -50,6 +50,15 @@ export interface StoreResponse {
   card_credit_fee_percent: number;
   created_at: Date;
   updated_at: Date;
+  /** Only in the platform admin's list (GET /api/admin/stores). */
+  stats?: StoreStats;
+}
+
+export interface StoreStats {
+  revenue_30d: number;
+  sales_30d: number;
+  last_sale_at: Date | null;
+  users_count: number;
 }
 
 // ==================== User ====================
@@ -86,6 +95,14 @@ export interface UserResponse {
   is_platform_admin: boolean;
   created_at: Date;
   updated_at: Date;
+  /** Only in a support access session: the platform admin is inside another store. */
+  acting_as?: ActingAs;
+}
+
+export interface ActingAs {
+  home_store_id: string;
+  store_id: string;
+  store_name: string;
 }
 
 // ==================== Auth ====================

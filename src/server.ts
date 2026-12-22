@@ -22,6 +22,7 @@ import { integrationRoutes } from './routes/integration.routes.js';
 import { reportRoutes } from './routes/report.routes.js';
 import { IMPORT_PATH } from './utils/importPath.js';
 import { startWebhookWorker } from './services/WebhookWorker.js';
+import { auditSupportWrites } from './middleware/audit.js';
 
 dotenv.config();
 
@@ -40,6 +41,8 @@ app.use(cors(corsOrigins.length > 0 ? { origin: corsOrigins } : process.env.NODE
 const jsonBody = express.json();
 app.use((req, res, next) => (IMPORT_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true }));
+// Logs the writes a platform admin makes inside another store (support access)
+app.use(auditSupportWrites);
 
 // ==================== Routes ====================
 

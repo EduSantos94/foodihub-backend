@@ -63,6 +63,13 @@ router.get('/:id/recipe', (req, res) => controller.getRecipe(req, res));
  */
 router.put('/:id/recipe', (req, res) => controller.setRecipe(req, res));
 
+/**
+ * POST /api/products/:id/production
+ * Register a production ({ quantity, product_size_id? }): adds to the product's stock and, with a recipe, takes
+ * recipe × size factor × quantity out of the supplies (down to 0). Any role.
+ */
+router.post('/:id/production', (req, res) => controller.registerProduction(req, res));
+
 // ==================== Price tiers ("atacado") ====================
 
 /**

@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SaleService } from '../SaleService.js';
 
-// No recipes: every product and supply comes back without a cost
+// No recipes (unless a test says so): every product and supply comes back without a cost
+const costs = vi.hoisted(() => ({ findProductCosts: vi.fn(async () => new Map()) }));
 vi.mock('../../database/queries/recipeQueries.js', async (original) => ({
   ...(await original<typeof import('../../database/queries/recipeQueries.js')>()),
-  findProductCosts: async () => new Map(),
+  findProductCosts: (...args: any[]) => (costs.findProductCosts as any)(...args),
   findSupplyCosts: async () => new Map(),
 }));
 vi.mock('../../database/connection.js', () => ({ createDataSource: vi.fn() }));
@@ -205,6 +206,19 @@ describe('SaleService', () => {
       expect(tierQueries.findPriceTiers.mock.calls[0][2]).toEqual(['prod-1']);
       expect(savedItems().map((i: any) => [i.unit_price, i.total_price])).toEqual([[9, 54], [9, 36]]);
       expect(mockQueries.createSaleWithItems.mock.calls[0][0].subtotal).toBe(90);
+    });
+
+    it('cost snapshot: recipe cost × the size factor; no size is factor 1; unknown cost stays null', async () => {
+      mockQueries.findProductById.mockImplementation(async (id: string) => ({ ...product, id }));
+      mockQueries.findProductSize.mockResolvedValue({ id: 's-g', recipe_factor: '1.500' });
+      costs.findProductCosts.mockResolvedValueOnce(new Map<string, number | null>([['prod-1', 2.3333], ['prod-2', null]]));
+      await sell([
+        { product_id: 'prod-1', product_size_id: 's-g', quantity: 1 },
+        { product_id: 'prod-1', quantity: 1 },
+        { product_id: 'prod-2', product_size_id: 's-g', quantity: 1 },
+        { product_id: 'prod-3', quantity: 1 },
+      ]);
+      expect(savedItems().map((i: any) => i.unit_cost)).toEqual([3.5, 2.3333, null, null]);
     });
 
     it('tiered: below the first tier it is the product price', async () => {

@@ -2,7 +2,8 @@ import { createDataSource } from '../database/connection.js';
 import { findProfitByMonth, findProfitByProduct, ProfitMonthRow } from '../database/queries/reportQueries.js';
 import { ProfitReportResponse, ProfitSummary } from '../types/index.js';
 import { round2 } from './importCommon.js';
-import { addMonths, daysBetween, parsePeriod, today } from './period.js';
+import { addMonths, daysBetween, monthEnd, parsePeriod, proratedFixedCost, today } from './period.js';
+import { findFixedCostsMonthly } from '../database/queries/FixedCostQueries.js';
 
 const num = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));
 const percent = (part: number, whole: number) => (whole > 0 ? round2((part / whole) * 100) : null);
@@ -120,7 +121,8 @@ export class ReportService {
   /**
    * Estimated profit of a period (default: the first day of the month of `to` to today, in Brasília): revenue − cost
    * of the items (snapshot) − aiqfome commission − card fee (store's current %). Also the top products and the
-   * 6 months ending in the month of `to`. No fixed costs.
+   * 6 months ending in the month of `to`. The store's current active monthly fixed costs are prorated by the days of
+   * the period (and of each month, up to `to`) into `fixed_costs` and `profit_after_fixed`.
    */
   async profit(storeId: string, query: { from?: string; to?: string }): Promise<ProfitReportResponse> {
     const period = parsePeriod(query);
@@ -131,16 +133,19 @@ export class ReportService {
 
     const months = Array.from({ length: MONTHS }, (_, i) => addMonths(to, i - MONTHS + 1));
     const ds = await createDataSource();
-    const [periodRows, monthRows, products] = await Promise.all([
+    const [periodRows, monthRows, products, fixedMonthly] = await Promise.all([
       findProfitByMonth(ds, storeId, from, to),
       findProfitByMonth(ds, storeId, `${months[0]}-01`, to),
       findProfitByProduct(ds, storeId, from, to, TOP_PRODUCTS),
+      findFixedCostsMonthly(ds, storeId),
     ]);
+    const summary = summarize(periodRows);
+    const fixedCosts = proratedFixedCost(fixedMonthly, from, to);
 
     return {
       from,
       to,
-      summary: summarize(periodRows),
+      summary: { ...summary, fixed_costs: fixedCosts, fixed_costs_monthly: fixedMonthly, profit_after_fixed: round2(summary.profit - fixedCosts) },
       by_product: products.map((r) => {
         const revenue = num(r.revenue);
         const cost = round2(num(r.cost));
@@ -149,7 +154,9 @@ export class ReportService {
       }),
       by_month: months.map((month) => {
         const m = summarize(monthRows.filter((r) => r.month === month));
-        return { month, revenue: m.revenue, cost: m.cost, fees: round2(m.marketplace_fees + m.card_fees), profit: m.profit };
+        const start = `${month}-01`;
+        const fixed = proratedFixedCost(fixedMonthly, start, monthEnd(start) < to ? monthEnd(start) : to);
+        return { month, revenue: m.revenue, cost: m.cost, fees: round2(m.marketplace_fees + m.card_fees), profit: m.profit, fixed_costs: fixed, profit_after_fixed: round2(m.profit - fixed) };
       }),
     };
   }

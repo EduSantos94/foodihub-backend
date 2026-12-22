@@ -106,6 +106,7 @@ describe.skipIf(!RUN)('the standard list search on every resource (real database
     await q("INSERT INTO purchases(store_id, supplier_id, purchase_date, purchase_number) VALUES ($1, $2, '2026-01-06', 'C-2')", [t.storeId, sup]);
     await q("INSERT INTO owner_withdrawals(store_id, withdrawn_on, description, category, amount) VALUES ($1, '2026-01-10', 'Distribuição de lucro', 'Empresa', 300), ($1, '2026-01-11', 'Remédio', 'Farmácia', 40)", [t.storeId]);
     await q("INSERT INTO integrations(store_id, name, type) VALUES ($1, 'Loja no aiqfome', 'aiqfome'), ($1, 'Site', 'custom')", [t.storeId]);
+    await q("INSERT INTO fixed_costs(store_id, name, monthly_amount, active) VALUES ($1, 'Gás de cozinha', 180, true), ($1, 'Aluguel', 2000, true), ($1, 'Água antiga', 90, false)", [t.storeId]);
     await q("INSERT INTO users(store_id, email, password_hash, first_name, last_name, role) VALUES ($1, $2, 'x', 'Júlia', 'Souza', 'staff')", [t.storeId, `${tag}@int-test.local`]);
     await q('INSERT INTO categories(name, description) VALUES ($1, $2)', [`Doces ${tag}`, 'Brigadeiros e afins']);
   });
@@ -149,6 +150,16 @@ describe.skipIf(!RUN)('the standard list search on every resource (real database
     expect(r.data.map((w) => w.description)).toEqual(['Remédio']);
     expect(r.total_amount).toBe(40);
     expect((await new WithdrawalService().list(t.storeId, {})).total_amount).toBe(340);
+  });
+
+  it('fixed costs: active first, by name; the monthly total counts every active one', async () => {
+    const { FixedCostService } = await import('../services/FixedCostService.js');
+    const all = await new FixedCostService().list(t.storeId, {});
+    expect(all.data.map((f) => f.name)).toEqual(['Aluguel', 'Gás de cozinha', 'Água antiga']);
+    expect(all.summary.monthly_total).toBe(2180);
+    const r = await new FixedCostService().list(t.storeId, { search: 'GAS' });
+    expect(r.data.map((f) => f.name)).toEqual(['Gás de cozinha']);
+    expect(r.summary.monthly_total).toBe(2180);
   });
 
   it('users of the store, categories and stores', async () => {

@@ -1,4 +1,4 @@
-import { BRAZIL_UTC_OFFSET_HOURS, parseDate } from './importCommon.js';
+import { BRAZIL_UTC_OFFSET_HOURS, parseDate, round2 } from './importCommon.js';
 
 /** Periods taken from the query string (`?from=&to=`) by the money reports. Dates are `YYYY-MM-DD`. */
 
@@ -26,3 +26,19 @@ export const addMonths = (date: string, offset: number) => {
   const d = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1 + offset, 1));
   return d.toISOString().slice(0, 7);
 };
+
+/** Last day (`YYYY-MM-DD`) of the month of `date`. */
+export const monthEnd = (date: string) => addDays(`${addMonths(date, 1)}-01`, -1);
+
+/**
+ * Part of a monthly amount that falls in [from, to] (both included): for each calendar month touched,
+ * monthly × days of the month inside the period / days of the month. Rounded to cents.
+ */
+export function proratedFixedCost(monthly: number, from: string, to: string): number {
+  let total = 0;
+  for (let start = from; start <= to; start = addDays(monthEnd(start), 1)) {
+    const end = monthEnd(start) < to ? monthEnd(start) : to;
+    total += (monthly * daysBetween(start, end)) / daysBetween(`${start.slice(0, 7)}-01`, monthEnd(start));
+  }
+  return round2(total);
+}

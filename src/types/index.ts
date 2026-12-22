@@ -244,16 +244,59 @@ export interface RecipeResponse {
   /** Sum of the lines; null when a line has no cost or there is no recipe */
   cost: number | null;
   markup_percent: number | null;
+  /** Cost of each active size: the recipe cost times the size's factor */
+  size_costs: { size_id: string; name: string; recipe_factor: number; cost: number | null }[];
+}
+
+// ==================== Production ====================
+export interface ProductionRequest {
+  quantity: number;
+  product_size_id?: string;
+}
+
+export interface ProductionSupplyResult {
+  supply_id: string;
+  supply_name: string;
+  unit_measure: string;
+  used: number;
+  /** Stock after the production */
+  amount: number;
+  /** The stock was smaller than what was used, so it went down to 0 */
+  ran_out: boolean;
+}
+
+export interface ProductionResponse {
+  product: ProductResponse;
+  has_recipe: boolean;
+  supplies: ProductionSupplyResult[];
+}
+
+// ==================== Fixed costs ====================
+export interface FixedCostRequest {
+  name?: string;
+  monthly_amount?: number;
+  active?: boolean;
+}
+
+export interface FixedCostResponse {
+  id: string;
+  name: string;
+  monthly_amount: number;
+  active: boolean;
+  created_at: Date;
+  updated_at: Date;
 }
 
 // ==================== Product Size ====================
 export interface CreateProductSizeRequest {
   name: string;
+  recipe_factor?: number;
 }
 
 export interface UpdateProductSizeRequest {
   name?: string;
   active?: boolean;
+  recipe_factor?: number;
 }
 
 export interface ProductSizeResponse {
@@ -262,6 +305,8 @@ export interface ProductSizeResponse {
   store_id: string;
   name: string;
   active: boolean;
+  /** The size uses the product's recipe times this (1 = the recipe itself) */
+  recipe_factor: number;
   created_at: Date;
   updated_at: Date;
 }
@@ -872,10 +917,18 @@ export interface ProfitSummary {
   products_margin_percent: number | null;
 }
 
+export interface ProfitWithFixedCosts extends ProfitSummary {
+  /** Active monthly fixed costs prorated by the days of the period */
+  fixed_costs: number;
+  /** Sum of the active monthly fixed costs */
+  fixed_costs_monthly: number;
+  profit_after_fixed: number;
+}
+
 export interface ProfitReportResponse {
   from: string;
   to: string;
-  summary: ProfitSummary;
+  summary: ProfitWithFixedCosts;
   by_product: { product_id: string; name: string; quantity: number; revenue: number; cost: number; profit: number; margin_percent: number | null; has_cost: boolean }[];
-  by_month: { month: string; revenue: number; cost: number; fees: number; profit: number }[];
+  by_month: { month: string; revenue: number; cost: number; fees: number; profit: number; fixed_costs: number; profit_after_fixed: number }[];
 }

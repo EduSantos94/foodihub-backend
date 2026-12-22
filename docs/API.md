@@ -406,10 +406,33 @@ PUT /api/products/:id/recipe   { "items": [{ "supply_id": "uuid", "quantity": 0.
 
 - `quantity` (> 0) está **na unidade do insumo**, a mesma em que ele é comprado (0,08 para 80 g de um insumo em kg).
 - O custo de cada insumo é o `unit_price` da **última compra** dele (maior `purchase_date`, depois a última lançada). Insumo nunca comprado tem `unit_cost: null`.
-- Resposta: `items` (insumo, unidade, quantidade, `unit_cost`, `total_cost`), `cost` (soma; `null` se algum insumo não tem custo) e `markup_percent`.
+- Resposta: `items` (insumo, unidade, quantidade, `unit_cost`, `total_cost`), `cost` (soma; `null` se algum insumo não tem custo), `markup_percent` e `size_costs`: `[{ "size_id", "name", "recipe_factor": 1.5, "cost": 2.25 }]`, o custo de cada tamanho **ativo** (custo × fator, 4 casas; `null` se `cost` for `null`; lista vazia sem tamanhos), em ordem de fator.
 - `PUT` substitui a ficha inteira; lista vazia remove. Cada insumo uma vez (`A supply appears twice in the recipe`), da própria loja (`Supply not found`), até 100. `markup_percent` (≥ 0 ou `null`) é o lucro desejado sobre o custo: a tela sugere preço = custo × (1 + % / 100). O preço do produto só muda pelo `PUT /api/products/:id`.
 - `GET /api/products` e `/:id` trazem `has_recipe`, `cost` e `markup_percent`. `GET /api/supplies` traz `last_cost`.
-- Cada item de venda guarda `unit_cost`, o custo de uma unidade **no momento da venda** (snapshot): uma compra nova a outro preço não muda vendas antigas. É `null` se o produto não tinha ficha completa.
+- Cada item de venda guarda `unit_cost`, o custo de uma unidade **no momento da venda** (snapshot): uma compra nova a outro preço não muda vendas antigas. É `null` se o produto não tinha ficha completa. Num tamanho, é o custo × `recipe_factor` do tamanho (também nos itens novos de `PUT /api/sales/:id/items`).
+- A venda **não** baixa os insumos: eles baixam na produção (abaixo).
+
+### Fator da receita por tamanho
+
+`POST /api/products/:productId/sizes` e `PUT /api/products/:productId/sizes/:sizeId` aceitam `recipe_factor` (número > 0, até 100, até 3 casas; padrão 1): o tamanho usa a ficha do produto × o fator (P = 0,5, M = 1, G = 1,5). Erro 400: `recipe_factor must be a number greater than 0 and at most 100`. Os tamanhos voltam com `recipe_factor` (número).
+
+### Registrar produção
+
+```http
+POST /api/products/:id/production   { "quantity": 30, "product_size_id": "uuid (opcional)" }
+```
+
+Qualquer papel (staff também produz). Numa transação: soma `quantity` em `products.amount` e, **se o produto tem ficha técnica**, desconta de cada insumo `quantidade da ficha × fator do tamanho × quantity` (4 casas), com **piso 0**: a produção nunca é barrada (insumo inativo também baixa). Sem ficha, só o produto muda.
+
+- Erros: 400 `quantity must be a positive integer` (inteiro de 1 a 100000); 404 `Product not found`; 404 `Product size not found` (tamanho de outro produto ou loja).
+- Resposta (`data`):
+
+```json
+{ "product": { "...": "ProductResponse, com o estoque novo" }, "has_recipe": true,
+  "supplies": [ { "supply_id": "uuid", "supply_name": "Ovo", "unit_measure": "un", "used": 6, "amount": 0, "ran_out": true } ] }
+```
+
+`amount` é o saldo depois; `ran_out` = o saldo antes era menor que `used` (zerou). Sem ficha: `has_recipe: false, supplies: []`. A edição normal do produto (`amount` no `PUT`) continua sendo só correção, sem mexer nos insumos.
 - Insumo que está numa ficha ou foi comprado não pode ser excluído (400 `Supply is used in purchases or product recipes; deactivate it instead`).
 
 ## 🏷️ Tipo de preço do produto (combinado e atacado)
@@ -450,6 +473,21 @@ DELETE /api/withdrawals/import/:batchId
 - `withdrawn_on` aceita `DD/MM/AAAA` ou `YYYY-MM-DD` e volta como `YYYY-MM-DD`; `amount` > 0; `description` obrigatória (na importação, a categoria serve de descrição se faltar).
 - A lista responde também `total_amount`, a soma do período filtrado (`from`/`to`).
 - Importação: linha sem data usa `default_date` (aviso `date_default`). Erros: `date_missing`, `date_invalid`, `description_missing`, `amount_missing`, `amount_invalid`, `amount_not_positive`, `amount_too_large`. Devolve `batch_id` para desfazer.
+
+## 🔥 Custos fixos
+
+Valor **mensal** de gás, aluguel, mão de obra etc., que o relatório de Lucro desconta. Todas as rotas exigem `admin` ou `manager`.
+
+```http
+GET    /api/fixed-costs?page=1&limit=10&search=gas
+POST   /api/fixed-costs        { "name": "Aluguel", "monthly_amount": 2000, "active": true }
+PUT    /api/fixed-costs/:id    (campos parciais: name, monthly_amount, active)
+DELETE /api/fixed-costs/:id    (apaga de verdade)
+```
+
+- Item: `{ "id", "name", "monthly_amount": 2000, "active": true, "created_at", "updated_at" }`.
+- A lista vem em ordem `active` (ativos primeiro), nome, id, e traz também `summary: { "monthly_total": 2180 }` (soma de **todos** os ativos da loja, independente da busca e da página) junto de `data` e `pagination`.
+- Erros 400: `name is required`, `name must have at most 100 characters`, `monthly_amount must be a number of at least 0 with up to 2 decimals`, `active must be true or false`. Outra loja → 404 `Fixed cost not found`.
 
 ## 💰 Recebíveis (aiqfome + maquininha)
 
@@ -524,10 +562,12 @@ GET /api/reports/profit?from=&to=     # padrão: dia 1 do mês de `to` até hoje
 {
   "from": "2026-12-01", "to": "2026-12-21",
   "summary": { "sales": 4, "revenue": 230.00, "cost": 32.50, "revenue_with_cost": 105.00, "revenue_without_cost": 125.00,
-               "marketplace_fees": 12.28, "card_fees": 3.94, "profit": 181.28, "margin_percent": 78.82, "products_margin_percent": 69.05 },
+               "marketplace_fees": 12.28, "card_fees": 3.94, "profit": 181.28, "margin_percent": 78.82, "products_margin_percent": 69.05,
+               "fixed_costs": 2100.00, "fixed_costs_monthly": 3100.00, "profit_after_fixed": -1918.72 },
   "by_product": [ { "product_id": "uuid", "name": "Bolo de pote", "quantity": 5, "revenue": 105.00, "cost": 32.50,
                     "profit": 72.50, "margin_percent": 69.05, "has_cost": true } ],
-  "by_month": [ { "month": "2026-12", "revenue": 230.00, "cost": 32.50, "fees": 16.22, "profit": 181.28 } ]
+  "by_month": [ { "month": "2026-12", "revenue": 230.00, "cost": 32.50, "fees": 16.22, "profit": 181.28,
+                  "fixed_costs": 2100.00, "profit_after_fixed": -1918.72 } ]
 }
 ```
 
@@ -538,10 +578,14 @@ GET /api/reports/profit?from=&to=     # padrão: dia 1 do mês de `to` até hoje
   `card_fees` = taxa atual da maquininha sobre as vendas no cartão; `profit` = `revenue − cost − marketplace_fees − card_fees`;
   `margin_percent` = `profit / revenue × 100`; `products_margin_percent` = `(revenue_with_cost − cost) / revenue_with_cost × 100`
   (as margens são `null` sem receita). Valores com 2 casas.
+- Custos fixos: `fixed_costs_monthly` = soma dos custos fixos **ativos atuais** (`/api/fixed-costs`); `fixed_costs` = a
+  parte proporcional aos dias do período (para cada mês tocado: mensal × dias do mês no período / dias do mês);
+  `profit_after_fixed` = `profit − fixed_costs`. As margens continuam sobre `profit` (antes dos fixos).
 - `by_product`: até 15 produtos do período, primeiro os que têm custo em todos os itens (`has_cost`), depois pelo lucro
   (`revenue − cost`, sem taxas). O nome é o último `product_name` gravado na venda, ou o nome atual do produto.
 - `by_month`: os 6 meses terminando no mês de `to` (do mais antigo ao mais novo; mês sem vendas vem zerado), com as
-  mesmas regras do `summary` (`fees` = aiqfome + cartão). O último mês vai até `to`.
+  mesmas regras do `summary` (`fees` = aiqfome + cartão). O último mês vai até `to`. Cada mês traz `fixed_costs`
+  (proporcional aos dias do mês até `to`; os meses anteriores, o mensal inteiro) e `profit_after_fixed`.
 
 ---
 

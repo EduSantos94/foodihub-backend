@@ -8,7 +8,7 @@ import { pick } from '../utils/pick.js';
 import { ProductModel } from '../database/models/ProductModel.js';
 import { ProductSizeModel } from '../database/models/ProductSizeModel.js';
 import { ProductQueries } from '../database/queries/ProductQueries.js';
-import { findProductCosts, findRecipe, replaceRecipe, round4 } from '../database/queries/recipeQueries.js';
+import { consumeSupplies, findProductCosts, findRecipe, replaceRecipe, round4, sizedCost } from '../database/queries/recipeQueries.js';
 import { findPriceTiers, replacePriceTiers } from '../database/queries/priceTierQueries.js';
 import { isUuid } from '../utils/uuid.js';
 import { assertPriceMode, validateTiers } from './pricing.js';
@@ -21,6 +21,8 @@ import {
   UpdateProductSizeRequest,
   RecipeResponse,
   SetRecipeRequest,
+  ProductionRequest,
+  ProductionResponse,
   PriceTier,
   SetPriceTiersRequest,
   PaginatedResponse,
@@ -28,6 +30,16 @@ import {
 } from '../types/index.js';
 
 const MAX_RECIPE_ITEMS = 100;
+const MAX_PRODUCTION = 100000;
+
+/** A size's recipe factor: a number > 0, at most 100, with up to 3 decimals. */
+function recipeFactor(value: unknown): number {
+  const v = value as number;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 100 || Math.abs(Math.round(v * 1000) - v * 1000) > 1e-6) {
+    throw new Error('recipe_factor must be a number greater than 0 and at most 100');
+  }
+  return v;
+}
 
 export class ProductService {
   private queries?: ProductQueries;
@@ -173,10 +185,51 @@ export class ProductService {
     const lines = await findRecipe(await createDataSource(), storeId, productId);
     const items = lines.map((l) => ({ ...l, total_cost: l.unit_cost === null ? null : round4(l.quantity * l.unit_cost) }));
     const complete = items.length > 0 && items.every((i) => i.total_cost !== null);
+    const cost = complete ? round4(items.reduce((sum, i) => sum + i.total_cost!, 0)) : null;
+    const sizes = ((product.sizes ?? []) as ProductSizeModel[]).filter((s) => s.active);
     return {
       items,
-      cost: complete ? round4(items.reduce((sum, i) => sum + i.total_cost!, 0)) : null,
+      cost,
       markup_percent: this.markup(product),
+      size_costs: sizes
+        .map((s) => ({ size_id: s.id, name: s.name, recipe_factor: Number(s.recipe_factor ?? 1), cost: sizedCost(cost, s.recipe_factor ?? 1) }))
+        .sort((a, b) => a.recipe_factor - b.recipe_factor || a.name.localeCompare(b.name)),
+    };
+  }
+
+  // ==================== Production ====================
+
+  /**
+   * "Fiz 30 cookies": adds the quantity to the product's stock and, when it has a recipe, takes recipe × size factor ×
+   * quantity out of each supply, down to 0 at most (never refused; `ran_out` tells which ones were not enough).
+   */
+  async registerProduction(productId: string, storeId: string, data: ProductionRequest): Promise<ProductionResponse> {
+    const quantity = data?.quantity;
+    if (!Number.isInteger(quantity) || quantity <= 0 || quantity > MAX_PRODUCTION) throw new Error('quantity must be a positive integer');
+    const q = await this.ensureQueries();
+    const product = isUuid(productId) ? await q.findProductById(productId, storeId) : null;
+    if (!product) throw new Error('Product not found');
+    let factor = 1;
+    if (data.product_size_id !== undefined && data.product_size_id !== null && data.product_size_id !== '') {
+      const size = ((product.sizes ?? []) as ProductSizeModel[]).find((s) => s.id === data.product_size_id);
+      if (!size) throw new Error('Product size not found');
+      factor = Number(size.recipe_factor ?? 1);
+    }
+
+    const ds = await createDataSource();
+    const { lines, after } = await ds.transaction(async (m) => {
+      await m.query('UPDATE products SET amount = amount + $3, updated_at = NOW() WHERE id = $1 AND store_id = $2', [productId, storeId, quantity]);
+      const recipe = await findRecipe(m, storeId, productId);
+      const used = recipe.map((l) => ({ ...l, used: round4(l.quantity * factor * quantity) }));
+      return { lines: used, after: await consumeSupplies(m, storeId, used) };
+    });
+    return {
+      product: await this.getProduct(productId, storeId),
+      has_recipe: lines.length > 0,
+      supplies: lines.map((l) => {
+        const s = after.get(l.supply_id)!;
+        return { supply_id: l.supply_id, supply_name: l.supply_name, unit_measure: l.unit_measure, used: l.used, amount: s.amount, ran_out: s.before < l.used };
+      }),
     };
   }
 
@@ -231,6 +284,7 @@ export class ProductService {
       store_id: storeId,
       name: data.name,
       active: true,
+      recipe_factor: data.recipe_factor === undefined ? 1 : recipeFactor(data.recipe_factor),
     });
     return this.mapSize(size);
   }
@@ -250,11 +304,13 @@ export class ProductService {
     storeId: string,
     data: UpdateProductSizeRequest
   ): Promise<ProductSizeResponse> {
+    const changes = pick(data, ['name', 'active', 'recipe_factor']);
+    if (changes.recipe_factor !== undefined) recipeFactor(changes.recipe_factor);
     const q = await this.ensureQueries();
     const size = await q.findSizeById(sizeId, storeId);
     if (!size || size.product_id !== productId) throw new Error('Size not found');
 
-    const updated = await q.updateSize(sizeId, storeId, { ...pick(data, ['name', 'active']), updated_at: new Date() });
+    const updated = await q.updateSize(sizeId, storeId, { ...changes, updated_at: new Date() });
     return this.mapSize(updated!);
   }
 
@@ -324,6 +380,7 @@ export class ProductService {
       store_id: s.store_id,
       name: s.name,
       active: s.active,
+      recipe_factor: Number(s.recipe_factor ?? 1),
       created_at: s.created_at,
       updated_at: s.updated_at,
     };

@@ -19,7 +19,7 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 
 ---
 
-## 🗄️ Tabelas (migrations 001–028)
+## 🗄️ Tabelas (migrations 001–029)
 
 | Migration | Tabela | Observação |
 |-----------|--------|------------|
@@ -45,12 +45,13 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 | 026 | `product_supplies` | Ficha técnica opcional (produto ↔ insumo + quantidade), `products.markup_percent` e `sale_items.unit_cost` (custo no momento da venda) |
 | 027 | `marketplace_payouts` | Recebíveis: repasse semanal do aiqfome registrado pela loja (`UNIQUE (store_id, origin, week_start)`, semana começa no domingo) e configurações da maquininha em `stores` (`card_debit_days`, `card_debit_fee_percent`, `card_credit_days`, `card_credit_fee_percent`) |
 | 028 | `product_price_tiers` | Tipo de preço: `products.price_mode` (`fixed`, `open` = preço combinado na venda, `tiered` = atacado) e as faixas de atacado (`min_quantity` ≥ 2, `unit_price`; `UNIQUE (product_id, min_quantity)`) |
+| 029 | `fixed_costs` | Ficha técnica, 2ª etapa: `product_sizes.recipe_factor` (multiplicador da ficha por tamanho, > 0 e ≤ 100, padrão 1) e os custos fixos mensais da loja (`name`, `monthly_amount` ≥ 0, `active`) |
 | 024 | — | `sale_items.discount_percent` (0–100): desconto do item; `unit_price` continua o preço do cadastro e `total_price` já vem descontado |
 | 023 | — | `sale_integrations.edited_at`: pedido do aiqfome corrigido à mão (a reimportação não o altera) |
 | 022 | — | Pedidos do aiqfome: `sales.delivery_fee` (entra no total), forma de pagamento `other`, colunas de dinheiro da plataforma em `sale_integrations` (`customer_paid`, `service_fee`, `platform_discount`, `platform_fee_rate`, `platform_fee`, `net_amount`, `paid_online`) e `UNIQUE (integration_id, external_id)` |
 | 018 | views `vw_*` | Relatórios: `vw_sales_by_status`, `vw_top_products`, `vw_integration_status`, `vw_webhook_errors`, `vw_supplies_stock` |
 
-As migrations 001–028 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
+As migrations 001–029 estão aplicadas no banco do Docker. Models, services, controllers, rotas e testes existem para todas as tabelas, inclusive vendas (`/api/sales`) e integrações/webhooks (`/api/integrations`).
 
 Padrões das migrations: ids `UUID`, status/tipos como `VARCHAR` + `CHECK` (sem `CREATE TYPE ENUM`), `IF NOT EXISTS` e constraints nomeadas.
 
@@ -84,7 +85,10 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 - **Custo do insumo = preço da última compra** dele (decisão da loja; não é média). Custo do produto = soma de quantidade × esse preço. Se algum insumo da ficha nunca foi comprado, o custo fica **vazio** (um custo parcial pareceria lucro).
 - **Snapshot:** cada venda grava em `sale_items.unit_cost` o custo daquela hora; uma compra nova a outro preço só vale para as vendas seguintes. Nos itens de um pedido do aiqfome, o produto que já estava no pedido mantém o custo gravado, como o preço.
 - **Preço sugerido:** `products.markup_percent` é o lucro desejado sobre o custo; a tela sugere preço = custo × (1 + % / 100) e só muda o preço se a pessoa aceitar.
-- A ficha **não baixa o estoque dos insumos** na venda (segunda etapa). Insumo numa ficha não pode ser excluído, só desativado.
+- **Ficha por tamanho = multiplicador:** cada tamanho tem `recipe_factor` (P = 0,5, M = 1, G = 1,5). O custo de um item vendido num tamanho é custo da ficha × fator (sem tamanho, fator 1), e `GET /recipe` mostra o custo de cada tamanho ativo (`size_costs`).
+- **A venda não mexe nos insumos** (o produto já foi feito antes). Os insumos baixam na **produção**: `POST /api/products/:id/production` ("fiz 30 cookies", qualquer papel) soma a quantidade no estoque do produto e, **se ele tem ficha**, desconta de cada insumo quantidade da ficha × fator do tamanho × quantidade, tudo numa transação. **Sem ficha, só soma no produto** (o lojista ajusta os insumos à mão). A produção **nunca é barrada**: insumo sem saldo desce até 0 (piso 0) e a resposta avisa quais zeraram (`ran_out`). Não há histórico de produção.
+- A edição normal do produto (campo estoque) continua sendo só correção, sem mexer nos insumos.
+- Insumo numa ficha não pode ser excluído, só desativado (insumo inativo também baixa na produção).
 - Consultas em `database/queries/recipeQueries.ts` (usadas por produtos, insumos e vendas).
 
 ### Vendas (`sales` / `sale_items`)
@@ -169,7 +173,8 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 - `GET /api/reports/profit` (só `admin`/`manager`): **lucro estimado** de um período escolhido (padrão: mês atual até hoje; máximo 366 dias), por produto (top 15) e nos 6 meses até o mês do fim do período. Código em `database/queries/reportQueries.ts`.
 - Conta vendas **não canceladas** pelo dia de `sales.sale_date` em Brasília (os fragmentos de data e de cartão ficam em `database/queries/salesSql.ts`, os mesmos dos recebíveis).
 - **Lucro** = faturamento (`total_amount`) − custo dos itens (`quantity × sale_items.unit_cost`, o custo da ficha técnica guardado na venda) − comissão do aiqfome (`platform_fee`, **inclusive pedidos cancelados**, que o aiqfome cobra) − taxa da maquininha (vendas no cartão pagas, bruto como nos recebíveis × a taxa **atual** da loja).
-- **Limites:** é uma estimativa. Item sem ficha técnica e pedido do aiqfome sem itens não têm custo: esse faturamento volta em `revenue_without_cost` e o lucro fica superestimado (a tela avisa). A taxa do cartão é a configuração atual, não a da época. **Custos fixos** (gás, mão de obra, aluguel) e retiradas **não** entram ainda.
+- **Limites:** é uma estimativa. Item sem ficha técnica e pedido do aiqfome sem itens não têm custo: esse faturamento volta em `revenue_without_cost` e o lucro fica superestimado (a tela avisa). A taxa do cartão é a configuração atual, não a da época. Retiradas **não** entram.
+- **Custos fixos** (`/api/fixed-costs`, só `admin`/`manager`, tela "Custos fixos"): gás, aluguel, mão de obra, cada um com um **valor mensal**. O relatório usa os custos fixos **ativos atuais** (como a taxa da maquininha usa a taxa atual) e desconta a parte proporcional aos dias: para cada mês de calendário tocado pelo período, mensal × dias do mês no período / dias do mês (`services/period.ts` `proratedFixedCost`). Mostra o lucro antes (`profit`) e depois (`profit_after_fixed`) dos fixos, no período e em cada mês (o mês de `to` conta só até `to`).
 
 ### Histórico de vendas por planilha: formas de pagamento, acréscimos e "Entregue"
 

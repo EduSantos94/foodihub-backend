@@ -569,6 +569,9 @@ export interface PurchaseItemResponse {
   id: string;
   purchase_id: string;
   supply_id: string;
+  /** Only in the details (GET /purchases/:id): the supply's current name and unit */
+  supply_name?: string | null;
+  unit_measure?: string | null;
   quantity: number;
   unit_price: number;
   total_price: number;

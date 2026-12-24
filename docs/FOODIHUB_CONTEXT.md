@@ -19,7 +19,7 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 
 ---
 
-## 🗄️ Tabelas (migrations 001–029)
+## 🗄️ Tabelas (migrations 001–031)
 
 | Migration | Tabela | Observação |
 |-----------|--------|------------|
@@ -46,6 +46,7 @@ Sistema SaaS **multi-tenant** para controle de **estoque, compras e vendas de lo
 | 027 | `marketplace_payouts` | Recebíveis: repasse semanal do aiqfome registrado pela loja (`UNIQUE (store_id, origin, week_start)`, semana começa no domingo) e configurações da maquininha em `stores` (`card_debit_days`, `card_debit_fee_percent`, `card_credit_days`, `card_credit_fee_percent`) |
 | 028 | `product_price_tiers` | Tipo de preço: `products.price_mode` (`fixed`, `open` = preço combinado na venda, `tiered` = atacado) e as faixas de atacado (`min_quantity` ≥ 2, `unit_price`; `UNIQUE (product_id, min_quantity)`) |
 | 029 | `fixed_costs` | Ficha técnica, 2ª etapa: `product_sizes.recipe_factor` (multiplicador da ficha por tamanho, > 0 e ≤ 100, padrão 1) e os custos fixos mensais da loja (`name`, `monthly_amount` ≥ 0, `active`) |
+| 031 | `purchase_installments` | Parcelas das compras (`number`, `due_date`, `amount`, `paid_at`; `UNIQUE (purchase_id, number)`), backfill de 1 parcela por compra antiga, e `sales.installments` (1–24, parcelas do crédito) |
 | 030 | — | Views `vw_sales_by_status` e `vw_top_products` contam os "últimos 30 dias" pelo dia da venda em Brasília (hoje e os 29 anteriores), não mais por `created_at` |
 | 024 | — | `sale_items.discount_percent` (0–100): desconto do item; `unit_price` continua o preço do cadastro e `total_price` já vem descontado |
 | 023 | — | `sale_integrations.edited_at`: pedido do aiqfome corrigido à mão (a reimportação não o altera) |
@@ -77,6 +78,22 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 - **Apagar compra** → subtrai as quantidades, com piso em 0.
 - Compra, itens e ajuste de estoque (criar ou apagar) rodam em **uma transação**. O fornecedor e todos os insumos precisam pertencer à loja (senão `Supplier not found` / `Supply not found`); quantidade deve ser > 0 e preço ≥ 0.
 - **Editar compra** (`updatePurchase`) não altera itens, portanto não mexe no estoque.
+
+### Compras parceladas e contas a pagar (`purchase_installments`)
+
+- **Toda compra tem ≥ 1 parcela** (a migration 031 criou 1 por compra antiga; a importação do histórico também cria 1).
+  Ao registrar, a pessoa pode informar quantidade (1–24), data da 1ª parcela (fechamento) e valor total a pagar (padrão:
+  total dos itens; pode ser diferente, ex. juros do cartão). Sem isso: 1 parcela = total dos itens, vencendo na data da compra.
+- **Divisão:** `floor(total em centavos / n)` em cada parcela, a sobra de centavos na **1ª**. Vencimentos mês a mês no
+  mesmo dia; quando o dia não existe, o último dia do mês (31/01 → 28/02 → 31/03). Função pura `services/installments.ts`,
+  a mesma regra das vendas parceladas no cartão.
+- **O pagamento da compra segue as parcelas:** todas pagas → `paid` (`paid_amount` = soma, `payment_date` = maior
+  `paid_at`); algumas → `partial`; nenhuma → `pending`. Recalculado na mesma transação sempre que uma parcela muda.
+  "Marcar como paga" a compra (`PUT` com `payment_status: paid`) paga as parcelas em aberto; `pending` reabre todas;
+  outros status são recusados. Compra que nasce paga tem todas as parcelas pagas na data da compra.
+- **Contas a pagar** (`GET /api/payables`, só `admin`/`manager`, tela "Contas a pagar"): atrasadas (em aberto, vencidas
+  antes de hoje em Brasília), os 12 meses a partir do atual e as parcelas de um mês. Marcar uma parcela é
+  `PATCH /api/purchases/:purchaseId/installments/:id` (qualquer papel).
 - Ajuste manual: `PUT /supplies/:id` com `amount`.
 - Implementação: `PurchaseQueries.adjustSupplyStock` (filtra por `store_id`).
 
@@ -165,6 +182,10 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
 - **Repasse semanal:** o aiqfome paga **toda quarta-feira** os pedidos da **semana anterior, de domingo a sábado** (por `sales.sale_date`). Semana de uma venda = data da venda **no horário de Brasília** (os horários ficam em UTC; a consulta subtrai 3 horas) − dia da semana (um domingo); dia do repasse = início da semana + 10 dias. O esperado da semana é a soma dos saldos.
 - A loja **registra o repasse que chegou** (`marketplace_payouts`, um por semana): a tela mostra a diferença para o esperado. Status da semana: `open` (não terminou), `pending` (terminou, repasse ainda no prazo), `late` (dia do repasse passou sem registro), `received`.
 - **Maquininha:** cada loja define, para débito e crédito, o prazo (D+N, 0–365 dias) e a taxa (0–100%) em `stores` (padrão: débito D+1, crédito D+30, taxa 0). Venda no cartão (`debit_card`/`credit_card`, paga, não cancelada) cai no dia (em Brasília) de `COALESCE(paid_at, sale_date)` + prazo, valendo bruto − taxa. Bruto = `customer_paid` num pedido do aiqfome pago fora do app, senão `total_amount`. Pedido do aiqfome pago online **não** é recebível de cartão (vem no repasse). A configuração atual vale também para vendas passadas (projeção).
+- **Venda parcelada no crédito** (`sales.installments`, 1–24, só `credit_card`): vira N recebíveis, a parcela k no dia
+  do pagamento + prazo do crédito + 30 × (k − 1), com o bruto dividido pela regra de centavos das compras (sobra na 1ª)
+  e a taxa de crédito atual sobre cada parcela. A contagem dos recebíveis de cartão conta parcelas. O lucro não muda
+  (a taxa total é a mesma, a menos de arredondamento de centavos por parcela).
 - **A receber** (`GET /api/receivables`, padrão hoje até hoje + 45 dias): cartão agrupado por dia e forma; aiqfome uma linha por semana terminada sem repasse registrado, inclusive atrasadas.
 - As datas seguem o **calendário de Brasília** (UTC−3, sem horário de verão): as colunas `timestamp` ficam em UTC e as consultas subtraem 3 horas. "Hoje" também é o dia em Brasília.
 - Pedido do aiqfome pago presencialmente: o aiqfome desconta do repasse semanal tudo o que o cliente pagou à loja (inclusive a taxa de conveniência), por isso o saldo subtrai `customer_paid` inteiro.

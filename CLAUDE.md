@@ -84,7 +84,7 @@ infinite scroll never repeats or skips a row. Return the names of related record
 ## Migrations
 
 Plain, idempotent SQL in `src/database/migrations/NNN_description.sql`, applied in numeric order. Use the next free
-number (currently after `030`, so `031`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
+number (currently after `031`, so `032`). Conventions: UUID PKs (`gen_random_uuid()`), statuses and types as `VARCHAR` + `CHECK`
 (**never** `CREATE TYPE … ENUM`), `IF NOT EXISTS`, named constraints, soft delete via `deleted_at` and/or `active`.
 When you add a table, also add its Model **and** register it in the entity lists of both `database/connection.ts` and `database/migrate.ts`.
 

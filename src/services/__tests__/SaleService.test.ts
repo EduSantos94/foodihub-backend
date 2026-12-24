@@ -107,6 +107,28 @@ describe('SaleService', () => {
       spy.mockRestore();
     });
 
+    it('takes credit card installments (default 1) and refuses them on other methods', async () => {
+      mockQueries.findProductById.mockResolvedValue(product);
+      mockQueries.createSaleWithItems.mockResolvedValue(saleId);
+      mockQueries.findSaleById.mockResolvedValue({ ...savedSale, payment_method: 'credit_card', installments: 3 });
+      const items = [{ product_id: 'prod-1', quantity: 2 }];
+
+      const result = await service.createSale(storeId, userId, { payment_method: 'credit_card', installments: 3, items });
+      expect(mockQueries.createSaleWithItems.mock.calls[0][0]).toMatchObject({ payment_method: 'credit_card', installments: 3 });
+      expect(result.installments).toBe(3);
+      await service.createSale(storeId, userId, { items });
+      expect(mockQueries.createSaleWithItems.mock.calls[1][0]).toMatchObject({ installments: 1 });
+
+      await expect(service.createSale(storeId, userId, { payment_method: 'debit_card', installments: 2, items })).rejects.toThrow(
+        'installments above 1 are only for credit card'
+      );
+      for (const bad of [0, 25, 1.5]) {
+        await expect(service.createSale(storeId, userId, { payment_method: 'credit_card', installments: bad, items })).rejects.toThrow(
+          'installments must be a whole number from 1 to 24'
+        );
+      }
+    });
+
     it('should throw if there are no items', async () => {
       await expect(service.createSale(storeId, userId, { items: [] })).rejects.toThrow('at least one item');
     });

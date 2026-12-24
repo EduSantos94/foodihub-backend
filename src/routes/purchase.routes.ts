@@ -48,6 +48,9 @@ router.get('/:id', (req, res) => controller.getPurchase(req, res));
 // PUT /api/purchases/:id - update purchase (status, payment, etc)
 router.put('/:id', (req, res) => controller.updatePurchase(req, res));
 
+// PATCH /api/purchases/:purchaseId/installments/:id - mark one installment paid ({ paid: true, paid_at? }) or open again
+router.patch('/:purchaseId/installments/:id', (req, res) => controller.updateInstallment(req, res));
+
 // DELETE /api/purchases/:id - delete purchase and take its quantities out of stock (admin/manager only)
 router.delete('/:id', authorizeRole('admin', 'manager'), (req, res) => controller.deletePurchase(req, res));
 

@@ -65,6 +65,10 @@ export class SaleModel {
   @Column('varchar', { length: 20, default: 'pending' })
   payment_status: SalePaymentStatus;
 
+  /** Credit card installments (1 to 24); always 1 for the other methods */
+  @Column('smallint', { default: 1 })
+  installments: number;
+
   @Column('timestamp', { nullable: true })
   paid_at?: Date;
 

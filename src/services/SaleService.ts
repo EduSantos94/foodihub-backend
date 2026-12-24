@@ -1,3 +1,4 @@
+import { installmentCount } from './installments.js';
 import { randomUUID } from 'crypto';
 import { EntityManager, Repository } from 'typeorm';
 import { createDataSource } from '../database/connection.js';
@@ -75,6 +76,9 @@ export class SaleService {
       throw new Error('Sale must have at least one item');
     }
 
+    const installments = installmentCount(data.installments ?? 1, 'installments');
+    if (installments > 1 && data.payment_method !== 'credit_card') throw new Error('installments above 1 are only for credit card');
+
     const discount = data.discount ?? 0;
     const tax = data.tax ?? 0;
     if (discount < 0 || tax < 0) throw new Error('discount and tax cannot be negative');
@@ -148,6 +152,7 @@ export class SaleService {
         status: 'pending',
         payment_method: data.payment_method ?? 'cash',
         payment_status: 'pending',
+        installments,
         notes: data.notes,
         created_by: userId,
       },
@@ -252,6 +257,8 @@ export class SaleService {
     if (data.status !== undefined) updateData.status = data.status;
     if (data.delivery_address !== undefined) updateData.delivery_address = data.delivery_address;
     if (data.payment_method !== undefined) updateData.payment_method = data.payment_method;
+    // installments only exist on credit card
+    if (data.payment_method !== undefined && data.payment_method !== 'credit_card') updateData.installments = 1;
     if (data.notes !== undefined) updateData.notes = data.notes;
     if (data.payment_status !== undefined) {
       updateData.payment_status = data.payment_status;
@@ -971,6 +978,7 @@ export class SaleService {
       status: s.status,
       payment_method: s.payment_method,
       payment_status: s.payment_status,
+      installments: s.installments ?? 1,
       paid_at: s.paid_at,
       notes: s.notes,
       created_by: s.created_by,

@@ -548,8 +548,50 @@ export interface CreatePurchaseRequest {
   invoice_number?: string;
   invoice_date?: string;
   payment_method?: PaymentMethod;
+  /** 'paid': the purchase is born paid (every installment paid on purchase_date) */
+  payment_status?: 'pending' | 'paid';
   notes?: string;
   items: CreatePurchaseItemRequest[];
+  /** Without it: one installment of the items total, due on purchase_date */
+  installments?: { count: number; first_due_date?: string; total_amount?: number };
+}
+
+export interface PurchaseInstallmentResponse {
+  id: string;
+  number: number;
+  due_date: string;
+  amount: number;
+  paid_at: string | null;
+}
+
+export interface UpdateInstallmentRequest {
+  paid: boolean;
+  paid_at?: string;
+}
+
+/** One installment in the payables screen (contas a pagar). */
+export interface PayableItem {
+  id: string;
+  purchase_id: string;
+  purchase_label: string;
+  supplier_name: string | null;
+  number: number;
+  count: number;
+  due_date: string;
+  amount: number;
+  paid_at: string | null;
+  status: 'paid' | 'open' | 'overdue';
+}
+
+export interface PayablesResponse {
+  /** The month of `items` (YYYY-MM); with ?overdue=true the items are every overdue installment instead */
+  month: string;
+  overdue: boolean;
+  summary: {
+    overdue: { total: number; count: number };
+    months: { month: string; total: number; open: number; paid: number; count: number }[];
+  };
+  items: PayableItem[];
 }
 
 export interface UpdatePurchaseRequest {
@@ -598,6 +640,11 @@ export interface PurchaseResponse {
   payment_date?: Date;
   notes?: string;
   items?: PurchaseItemResponse[];
+  /** Only in the details (GET /purchases/:id), by number */
+  installments?: PurchaseInstallmentResponse[];
+  /** Only in lists */
+  installments_count?: number;
+  paid_installments?: number;
   created_at: Date;
   updated_at: Date;
 }
@@ -637,6 +684,8 @@ export interface CreateSaleRequest {
   discount?: number;
   tax?: number;
   payment_method?: SalePaymentMethod;
+  /** Credit card installments, 1 to 24 (default 1); above 1 only with payment_method 'credit_card' */
+  installments?: number;
   notes?: string;
   items: CreateSaleItemRequest[];
   integration?: CreateSaleIntegrationRequest;
@@ -715,6 +764,7 @@ export interface SaleResponse {
   status: SaleStatus;
   payment_method: SalePaymentMethod;
   payment_status: SalePaymentStatus;
+  installments: number;
   paid_at?: Date;
   notes?: string;
   created_by?: string;

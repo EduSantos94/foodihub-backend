@@ -6,13 +6,20 @@ import { PurchaseItemModel } from '../database/models/PurchaseItemModel.js';
 import { PurchaseQueries } from '../database/queries/PurchaseQueries.js';
 import { SupplierModel } from '../database/models/SupplierModel.js';
 import { insertChunks } from '../database/queries/bulkInsert.js';
-import { ImportResult, normalizeText, parseDate, runGroupedImport } from './importCommon.js';
+import { ImportResult, normalizeText, parseDate, round2, runGroupedImport } from './importCommon.js';
+import { installmentCount, planInstallments } from './installments.js';
+import { today } from './period.js';
+import { pick } from '../utils/pick.js';
+import { isUuid } from '../utils/uuid.js';
+import { PurchaseInstallmentModel } from '../database/models/PurchaseInstallmentModel.js';
 import { buildPurchase, PurchaseHistoryRow, PurchaseLine, preparePurchaseLine, purchaseKeys, PurchaseRecord } from './purchaseHistoryImport.js';
 import {
   CreatePurchaseRequest,
   UpdatePurchaseRequest,
   PurchaseResponse,
   PurchaseItemResponse,
+  PurchaseInstallmentResponse,
+  UpdateInstallmentRequest,
   PaginatedResponse,
   PaginationQuery,
 } from '../types/index.js';
@@ -51,6 +58,9 @@ export class PurchaseService {
       if (item.unit_price < 0) throw new Error('Item unit_price cannot be negative');
     }
 
+    const purchaseDate = this.date(data.purchase_date, 'purchase_date');
+    const installments = this.plan(data, round2(total_amount), purchaseDate);
+
     const supplyIds = [...new Set(data.items.map((i) => i.supply_id))];
     const found = await q.countSuppliesInStore(supplyIds, storeId);
     if (found !== supplyIds.length) throw new Error('Supply not found');
@@ -71,21 +81,56 @@ export class PurchaseService {
         store_id: storeId,
         supplier_id: data.supplier_id,
         purchase_number: data.purchase_number,
-        purchase_date: new Date(data.purchase_date),
+        purchase_date: purchaseDate as any,
         delivery_date: data.delivery_date ? new Date(data.delivery_date) : undefined,
         invoice_number: data.invoice_number,
         invoice_date: data.invoice_date ? new Date(data.invoice_date) : undefined,
         total_amount,
-        paid_amount: 0,
-        payment_status: 'pending',
         payment_method: data.payment_method,
         notes: data.notes,
       },
-      itemsData
+      itemsData,
+      installments.map((i) => ({ ...i, paid_at: data.payment_status === 'paid' ? purchaseDate : null }))
     );
 
     const full = await q.findPurchaseById(purchaseId, storeId);
-    return this.mapPurchase(full!);
+    return { ...this.mapPurchase(full!), installments: (await q.findInstallments(purchaseId, storeId)).map((i) => this.mapInstallment(i)) };
+  }
+
+  /** The installments of a new purchase: `installments` from the body, or one of the items total due on the purchase date. */
+  private plan(data: CreatePurchaseRequest, itemsTotal: number, purchaseDate: string) {
+    if (data.installments === undefined || data.installments === null) return planInstallments(itemsTotal, 1, purchaseDate);
+    const { count, first_due_date, total_amount } = data.installments;
+    const n = installmentCount(count, 'installments.count');
+    const first = first_due_date ? this.date(first_due_date, 'installments.first_due_date') : purchaseDate;
+    let total = itemsTotal;
+    if (total_amount !== undefined && total_amount !== null) {
+      if (typeof total_amount !== 'number' || !Number.isFinite(total_amount) || total_amount < 0 || total_amount >= 1e10 || round2(total_amount) !== total_amount) {
+        throw new Error('installments.total_amount must be a number of at least 0 with up to 2 decimals');
+      }
+      total = total_amount;
+    }
+    return planInstallments(total, n, first);
+  }
+
+  private date(value: unknown, field: string): string {
+    const d = parseDate(value)?.date;
+    if (!d) throw new Error(`${field} must be a date (DD/MM/AAAA or YYYY-MM-DD)`);
+    return d;
+  }
+
+  /**
+   * Marks one installment as paid (on `paid_at`, default today in Brasília) or open again; the purchase's payment
+   * status follows its installments.
+   */
+  async updateInstallment(purchaseId: string, installmentId: string, storeId: string, data: UpdateInstallmentRequest): Promise<PurchaseInstallmentResponse> {
+    if (typeof data?.paid !== 'boolean') throw new Error('paid must be true or false');
+    const paidAt = data.paid ? (data.paid_at ? this.date(data.paid_at, 'paid_at') : today()) : null;
+    const q = await this.ensureQueries();
+    if (!isUuid(purchaseId) || !isUuid(installmentId) || (await q.setInstallmentsPaid(storeId, purchaseId, paidAt, installmentId)) === 0) {
+      throw new Error('Installment not found');
+    }
+    return (await q.findInstallments(purchaseId, storeId)).map((i) => this.mapInstallment(i)).find((i) => i.id === installmentId)!;
   }
 
   async getPurchase(id: string, storeId: string): Promise<PurchaseResponse> {
@@ -100,6 +145,8 @@ export class PurchaseService {
       : [];
     const byId = new Map(rows.map((r) => [r.id, r]));
     result.items = result.items?.map((i) => ({ ...i, supply_name: byId.get(i.supply_id)?.name ?? null, unit_measure: byId.get(i.supply_id)?.unit_measure ?? null }));
+    result.installments = (await q.findInstallments(id, storeId)).map((i) => this.mapInstallment(i));
+    result.supplier_name = (await q.findSupplierNames(storeId, [purchase.supplier_id])).get(purchase.supplier_id) ?? null;
     return result;
   }
 
@@ -114,8 +161,14 @@ export class PurchaseService {
 
     const [purchases, total] = await q.findAllByStore(storeId, skip, limit, query.search);
     const names = await q.findSupplierNames(storeId, [...new Set(purchases.map((p) => p.supplier_id))]);
+    const counts = await q.countInstallments(storeId, purchases.map((p) => p.id));
     return {
-      data: purchases.map((p) => ({ ...this.mapPurchase(p), supplier_name: names.get(p.supplier_id) ?? null })),
+      data: purchases.map((p) => ({
+        ...this.mapPurchase(p),
+        supplier_name: names.get(p.supplier_id) ?? null,
+        installments_count: counts.get(p.id)?.count ?? 0,
+        paid_installments: counts.get(p.id)?.paid ?? 0,
+      })),
       pagination: { page, limit, total, total_pages: Math.ceil(total / limit) },
     };
   }
@@ -125,20 +178,23 @@ export class PurchaseService {
     const existing = await q.findPurchaseById(id, storeId);
     if (!existing) throw new Error('Purchase not found');
 
-    const updateData: Partial<PurchaseModel> = { updated_at: new Date() };
-    if (data.purchase_number !== undefined) updateData.purchase_number = data.purchase_number;
-    if (data.invoice_number !== undefined) updateData.invoice_number = data.invoice_number;
-    if (data.paid_amount !== undefined) updateData.paid_amount = data.paid_amount;
-    if (data.payment_status !== undefined) updateData.payment_status = data.payment_status;
-    if (data.payment_method !== undefined) updateData.payment_method = data.payment_method;
-    if (data.notes !== undefined) updateData.notes = data.notes;
+    // payment_status, paid_amount and payment_date follow the installments: 'paid' pays every open installment
+    // (on payment_date, default today in Brasília), 'pending' reopens them all
+    const status = data?.payment_status;
+    if (status !== undefined && status !== 'paid' && status !== 'pending') {
+      throw new Error('payment_status must be paid or pending (it follows the installments)');
+    }
+    const paidAt = status === 'paid' ? (data.payment_date ? this.date(data.payment_date, 'payment_date') : today()) : null;
+
+    const fields = pick(data, ['purchase_number', 'invoice_number', 'payment_method', 'notes']);
+    const updateData: Partial<PurchaseModel> = { ...fields, updated_at: new Date() };
     if (data.purchase_date) updateData.purchase_date = new Date(data.purchase_date) as any;
     if (data.delivery_date) updateData.delivery_date = new Date(data.delivery_date) as any;
     if (data.invoice_date) updateData.invoice_date = new Date(data.invoice_date) as any;
-    if (data.payment_date) updateData.payment_date = new Date(data.payment_date) as any;
 
-    const updated = await q.updatePurchase(id, storeId, updateData);
-    return this.mapPurchase(updated!);
+    await q.updatePurchase(id, storeId, updateData);
+    if (status !== undefined) await q.setInstallmentsPaid(storeId, id, paidAt);
+    return this.mapPurchase((await q.findPurchaseById(id, storeId))!);
   }
 
   async deletePurchase(id: string, storeId: string): Promise<void> {
@@ -233,6 +289,7 @@ export class PurchaseService {
               import_batch_id: batchId,
             }))
           );
+          await (await this.ensureQueries()).addSingleInstallments(manager, storeId, batchId);
         }),
     });
     if (!dryRun && (result.records ?? 0) > 0) result.batch_id = batchId;
@@ -274,6 +331,10 @@ export class PurchaseService {
       manufacturing_date: i.manufacturing_date,
       expiry_date: i.expiry_date,
     };
+  }
+
+  private mapInstallment(i: PurchaseInstallmentModel): PurchaseInstallmentResponse {
+    return { id: i.id, number: i.number, due_date: i.due_date, amount: Number(i.amount), paid_at: i.paid_at ?? null };
   }
 
   private mapPurchase(p: PurchaseModel): PurchaseResponse {

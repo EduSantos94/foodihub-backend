@@ -10,6 +10,7 @@ export { SupplierModel } from './SupplierModel.js';
 export { SupplyModel } from './SupplyModel.js';
 export { PurchaseModel } from './PurchaseModel.js';
 export { PurchaseItemModel } from './PurchaseItemModel.js';
+export { PurchaseInstallmentModel } from './PurchaseInstallmentModel.js';
 export { SaleModel } from './SaleModel.js';
 export { SaleItemModel } from './SaleItemModel.js';
 export { SaleIntegrationModel } from './SaleIntegrationModel.js';

@@ -15,6 +15,7 @@ import { supplierRoutes } from './routes/supplier.routes.js';
 import { withdrawalRoutes } from './routes/withdrawal.routes.js';
 import { fixedCostRoutes } from './routes/fixedCost.routes.js';
 import { receivableRoutes } from './routes/receivables.routes.js';
+import { payableRoutes } from './routes/payable.routes.js';
 import { imageRoutes } from './routes/image.routes.js';
 import { supplyRoutes } from './routes/supply.routes.js';
 import { purchaseRoutes } from './routes/purchase.routes.js';
@@ -75,6 +76,7 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/withdrawals', withdrawalRoutes);
 app.use('/api/fixed-costs', fixedCostRoutes);
 app.use('/api/receivables', receivableRoutes);
+app.use('/api/payables', payableRoutes);
 
 // Welcome endpoint
 app.get('/api', (req, res) => {

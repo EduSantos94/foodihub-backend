@@ -77,7 +77,9 @@ infinite scroll never repeats or skips a row. Return the names of related record
   the sale). The one exception: an `open` ("preço combinado") product takes the `unit_price` sent with the item.
   Sales are cancelled, never deleted, and cancelling returns the stock.
 - **NUMERIC columns come back as strings** from `pg`, so convert with `Number()` in services.
-- Timestamps are `timestamp` without a time zone. Compute retry and next-run times in SQL (`NOW()`), not in JS.
+- Timestamps are `timestamp` without a time zone, holding **UTC**. Every entry point imports `utils/utcTimezone.ts` first
+  (the process runs with `TZ=UTC`, so `pg`/TypeORM read and write them unshifted); Brasília days come from `salesSql.ts`/`period.ts`.
+  Compute retry and next-run times in SQL (`NOW()`), not in JS.
 - Integration secrets are AES-256-GCM encrypted with `INTEGRATION_ENCRYPTION_KEY` (`utils/crypto.ts`, a column transformer).
   They are never returned; the API exposes `has_api_key` and `has_api_secret` instead.
 

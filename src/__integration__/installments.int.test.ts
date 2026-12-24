@@ -116,8 +116,10 @@ describe.skipIf(!RUN)('installments: purchases (contas a pagar) and credit card 
       'installments above 1 are only for credit card'
     );
 
-    // the payment day as the receivables read it (Brasília day of paid_at), so the test does not depend on the clock
-    const [{ day }] = await t.ds.query("SELECT to_char((paid_at - INTERVAL '3 hours')::date, 'YYYY-MM-DD') AS day FROM sales WHERE id = $1", [sale.id]);
+    // paid_at is stamped in UTC like every timestamp (utils/utcTimezone.ts), so its Brasília day is today's
+    const [{ drift }] = await t.ds.query("SELECT abs(extract(epoch FROM paid_at - (NOW() AT TIME ZONE 'UTC'))) AS drift FROM sales WHERE id = $1", [sale.id]);
+    expect(Number(drift)).toBeLessThan(60);
+    const day = brasiliaToday();
     const r = await receivables.listReceivables(t.storeId, { from: day, to: addDays(day, 100) });
     expect(r.entries).toEqual([
       { date: addDays(day, 30), source: 'credit_card', count: 1, gross: 3.34, fee: 0.1, net: 3.24 },

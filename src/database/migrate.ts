@@ -1,3 +1,4 @@
+import '../utils/utcTimezone.js';
 import 'reflect-metadata';
 import * as fs from 'fs';
 import * as path from 'path';

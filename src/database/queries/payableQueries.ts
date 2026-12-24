@@ -6,6 +6,10 @@ import { TODAY } from './salesSql.js';
  * "Today" is the Brasília day (salesSql.ts).
  */
 
+/** What is owed: installments (`i`) of the purchases (`p`) that were not cancelled. */
+const PAYABLES = `purchase_installments i
+       JOIN purchases p ON p.id = i.purchase_id AND p.store_id = i.store_id AND p.payment_status IS DISTINCT FROM 'cancelled'`;
+
 export interface PayableRow {
   id: string;
   purchase_id: string;
@@ -31,8 +35,7 @@ export async function findPayables(db: Sql, storeId: string, month: string, over
             (SELECT COUNT(*) FROM purchase_installments c WHERE c.purchase_id = i.purchase_id)::int AS count,
             to_char(i.due_date, 'YYYY-MM-DD') AS due_date, i.amount, to_char(i.paid_at, 'YYYY-MM-DD') AS paid_at,
             CASE WHEN i.paid_at IS NOT NULL THEN 'paid' WHEN i.due_date < ${TODAY} THEN 'overdue' ELSE 'open' END AS status
-       FROM purchase_installments i
-       JOIN purchases p ON p.id = i.purchase_id AND p.store_id = i.store_id
+       FROM ${PAYABLES}
        LEFT JOIN suppliers s ON s.id = p.supplier_id
       WHERE i.store_id = $1 AND ${filter}
       ORDER BY i.due_date, s.name, i.id`,
@@ -58,7 +61,7 @@ export async function findPayableMonths(db: Sql, storeId: string): Promise<Payab
             COALESCE(SUM(i.amount) FILTER (WHERE i.paid_at IS NULL), 0) AS open,
             COALESCE(SUM(i.amount) FILTER (WHERE i.paid_at IS NOT NULL), 0) AS paid, COUNT(i.id)::int AS count
        FROM m
-       LEFT JOIN purchase_installments i ON i.store_id = $1 AND i.due_date >= m.start AND i.due_date < m.start + INTERVAL '1 month'
+       LEFT JOIN (${PAYABLES}) ON i.store_id = $1 AND i.due_date >= m.start AND i.due_date < m.start + INTERVAL '1 month'
       GROUP BY m.start
       ORDER BY m.start`,
     [storeId]
@@ -68,8 +71,9 @@ export async function findPayableMonths(db: Sql, storeId: string): Promise<Payab
 /** Open installments due before today: their sum and how many. */
 export async function findOverdueTotal(db: Sql, storeId: string): Promise<{ total: string; count: number }> {
   const [row] = await db.query(
-    `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*)::int AS count
-       FROM purchase_installments WHERE store_id = $1 AND paid_at IS NULL AND due_date < ${TODAY}`,
+    `SELECT COALESCE(SUM(i.amount), 0) AS total, COUNT(*)::int AS count
+       FROM ${PAYABLES}
+      WHERE i.store_id = $1 AND i.paid_at IS NULL AND i.due_date < ${TODAY}`,
     [storeId]
   );
   return row;

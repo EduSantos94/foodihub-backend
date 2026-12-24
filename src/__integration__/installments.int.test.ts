@@ -100,6 +100,15 @@ describe.skipIf(!RUN)('installments: purchases (contas a pagar) and credit card 
     await purchases.updateInstallment(late.id, late.installments![0].id, t.storeId, { paid: true });
     expect((await payables.listPayables(t.storeId, {})).summary.overdue).toEqual({ total: 0, count: 0 });
 
+    // a cancelled purchase (they come from the spreadsheet import) is not owed: neither overdue nor in its month
+    const before = await payables.listPayables(t.storeId, {});
+    for (const due of [addDays(today, -40), today]) {
+      const cancelled = await buy({ installments: { count: 1, first_due_date: due, total_amount: 70 } });
+      await t.ds.query("UPDATE purchases SET payment_status = 'cancelled' WHERE id = $1", [cancelled.id]);
+    }
+    expect(await payables.listPayables(t.storeId, {})).toEqual(before);
+    expect((await payables.listPayables(t.storeId, { overdue: 'true' })).items).toEqual([]);
+
     const other = await payables.listPayables(otherStoreId, { overdue: 'true' });
     expect(other.items).toEqual([]);
     expect(other.summary.months.every((m) => m.count === 0)).toBe(true);

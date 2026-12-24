@@ -91,7 +91,7 @@ WHERE id = $2 AND store_id = $3 AND amount >= $1;
   `paid_at`); algumas → `partial`; nenhuma → `pending`. Recalculado na mesma transação sempre que uma parcela muda.
   "Marcar como paga" a compra (`PUT` com `payment_status: paid`) paga as parcelas em aberto; `pending` reabre todas;
   outros status são recusados. Compra que nasce paga tem todas as parcelas pagas na data da compra.
-- **Contas a pagar** (`GET /api/payables`, só `admin`/`manager`, tela "Contas a pagar"): atrasadas (em aberto, vencidas
+- **Contas a pagar** (`GET /api/payables`, só `admin`/`manager`, tela "Contas a pagar"): compras canceladas não entram; atrasadas (em aberto, vencidas
   antes de hoje em Brasília), os 12 meses a partir do atual e as parcelas de um mês. Marcar uma parcela é
   `PATCH /api/purchases/:purchaseId/installments/:id` (qualquer papel).
 - Ajuste manual: `PUT /supplies/:id` com `amount`.

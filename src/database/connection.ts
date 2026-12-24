@@ -1,3 +1,4 @@
+import '../utils/utcTimezone.js';
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { StoreModel } from './models/StoreModel.js';

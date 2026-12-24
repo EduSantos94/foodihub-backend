@@ -164,7 +164,7 @@ Na hora de ir para uma VPS, siga o roteiro acima e restaure o backup.
    | `DATABASE_URL` | a connection string do Neon |
    | `JWT_SECRET` | `openssl rand -hex 32` |
    | `INTEGRATION_ENCRYPTION_KEY` | `openssl rand -hex 32` (guarde uma cópia) |
-   | `CORS_ORIGIN` | o endereço da Vercel, ex. `https://foodihub.vercel.app` (preencha depois do passo 3) |
+   | `CORS_ORIGIN` | o endereço da Vercel, ex. `https://SEU-PROJETO.vercel.app`, sem barra no fim (preencha depois do passo 3) |
    | `TRUST_PROXY` | `1` |
    | `NODE_ENV` | `production` |
 
@@ -180,10 +180,10 @@ Na hora de ir para uma VPS, siga o roteiro acima e restaure o backup.
    `DATABASE_URL='...' npm run platform-admin -- seu@email.com` (da sua máquina) e feche o cadastro com
    `ALLOW_PUBLIC_REGISTRATION=false` no Render.
 
-**Backup e mudança de servidor** (sem psql instalado, usando o Docker; troque `17` pela versão do Postgres do Neon):
+**Backup e mudança de servidor** (sem psql instalado, usando o Docker; o Neon está no Postgres 18; o banco de destino precisa ser 18 também, e o `docker-compose.prod.yml` usa o 16):
 ```bash
 # baixar uma cópia do banco do Neon
-docker run --rm -v "$PWD":/backup postgres:17 pg_dump "$DATABASE_URL" -Fc -f /backup/foodihub-$(date +%F).dump
+docker run --rm -v "$PWD":/backup postgres:18 pg_dump "$DATABASE_URL" -Fc -f /backup/foodihub-$(date +%F).dump
 # restaurar num banco vazio (ex.: o da VPS), sem rodar as migrations antes: o dump já traz as tabelas e a _migrations
-docker run --rm -v "$PWD":/backup postgres:17 pg_restore --no-owner -d "$DESTINO_URL" /backup/foodihub-AAAA-MM-DD.dump
+docker run --rm -v "$PWD":/backup postgres:18 pg_restore --no-owner -d "$DESTINO_URL" /backup/foodihub-AAAA-MM-DD.dump
 ```

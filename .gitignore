@@ -2,6 +2,8 @@ node_modules/
 dist/
 *.log
 .env
+.env.neon
+.env.render
 .env.local
 .DS_Store
 .vscode/
@@ -12,3 +14,4 @@ coverage/
 
 # Production secrets
 deploy/.env.prod
+.neon

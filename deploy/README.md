@@ -146,3 +146,44 @@ $DC exec backend npm run reset-password -- pessoa@email.com
 - O limite de tentativas de login fica na memória: zera quando a API reinicia (suficiente para uma instância).
 - Uma única instância da API em um único servidor: para o piloto basta; alta disponibilidade é outro assunto.
 - Planos e cobrança não existem: cobre à mão e use a tela **Lojas** para ativar/desativar.
+
+## Alternativa: teste grátis (Vercel + Render + Neon)
+
+Para testar por algumas semanas sem servidor: o **site** na Vercel, a **API** no Render e o **banco** no Neon, todos
+no plano gratuito. Limites: a API do Render grátis "dorme" após ~15 min sem uso (a primeira tela depois disso demora
+~1 min), o Neon grátis guarda só 6 h de histórico (faça backups, abaixo) e a Vercel Hobby é para uso não comercial.
+Na hora de ir para uma VPS, siga o roteiro acima e restaure o backup.
+
+1. **Neon** (neon.com): crie um projeto (região mais próxima, ex. São Paulo) e copie a *connection string*
+   (`postgresql://...?sslmode=require`).
+2. **Render** (render.com): *New → Web Service*, repositório `foodihub-backend`, runtime **Docker**, plano **Free**.
+   Variáveis de ambiente:
+
+   | Variável | Valor |
+   |---|---|
+   | `DATABASE_URL` | a connection string do Neon |
+   | `JWT_SECRET` | `openssl rand -hex 32` |
+   | `INTEGRATION_ENCRYPTION_KEY` | `openssl rand -hex 32` (guarde uma cópia) |
+   | `CORS_ORIGIN` | o endereço da Vercel, ex. `https://foodihub.vercel.app` (preencha depois do passo 3) |
+   | `TRUST_PROXY` | `1` |
+   | `NODE_ENV` | `production` |
+
+   Teste: `https://SUA-API.onrender.com/health`.
+3. **Migrations**, uma vez (e a cada atualização com migration nova), da sua máquina, na pasta `backend`:
+   ```bash
+   DATABASE_URL='postgresql://...?sslmode=require' npm run migrate
+   ```
+4. **Vercel** (vercel.com): *Add New → Project*, repositório `foodihub-frontend` (o `vercel.json` já define build e
+   rotas). Variável `EXPO_PUBLIC_API_URL` = o endereço do Render, sem barra no fim. Depois volte ao Render e preencha
+   `CORS_ORIGIN`.
+5. **Sua loja**: cadastre-a pelo site, vire administrador com
+   `DATABASE_URL='...' npm run platform-admin -- seu@email.com` (da sua máquina) e feche o cadastro com
+   `ALLOW_PUBLIC_REGISTRATION=false` no Render.
+
+**Backup e mudança de servidor** (sem psql instalado, usando o Docker; troque `17` pela versão do Postgres do Neon):
+```bash
+# baixar uma cópia do banco do Neon
+docker run --rm -v "$PWD":/backup postgres:17 pg_dump "$DATABASE_URL" -Fc -f /backup/foodihub-$(date +%F).dump
+# restaurar num banco vazio (ex.: o da VPS), sem rodar as migrations antes: o dump já traz as tabelas e a _migrations
+docker run --rm -v "$PWD":/backup postgres:17 pg_restore --no-owner -d "$DESTINO_URL" /backup/foodihub-AAAA-MM-DD.dump
+```

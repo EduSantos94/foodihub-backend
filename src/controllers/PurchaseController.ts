@@ -80,6 +80,16 @@ export class PurchaseController {
     }
   }
 
+  async updateInstallment(req: Request, res: Response): Promise<void> {
+    try {
+      const { purchaseId, id } = req.params;
+      const data = await this.purchaseService.updateInstallment(purchaseId, id, (req as any).user.store_id, req.body);
+      res.json({ success: true, data, message: 'Installment updated' });
+    } catch (error) {
+      this.handleError(error, res);
+    }
+  }
+
   async deletePurchase(req: Request, res: Response): Promise<void> {
     try {
       const storeId = (req as any).user.store_id;

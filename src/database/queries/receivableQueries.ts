@@ -1,4 +1,5 @@
 import { Sql } from './recipeQueries.js';
+import { MAX_INSTALLMENTS } from '../../services/installments.js';
 import { CARD_FEE_PERCENT, CARD_GROSS, IS_CARD_SALE, localDate, TODAY } from './salesSql.js';
 
 /**
@@ -122,20 +123,28 @@ export interface CardReceivableRow {
  * Card sales (paid, not cancelled) grouped by the day the card machine pays them and by method, with the store's
  * current settings: day = payment day + D+N, fee = gross × fee %. The gross of an aiqfome order paid outside the app
  * is what the customer paid; aiqfome orders paid online are left out (that money comes in the aiqfome payout).
+ * A credit sale in N installments becomes N receivables: installment k lands 30 × (k − 1) days after the first and
+ * the gross is split like services/installments.ts `splitAmount` (floor of the cents, leftover in the first). `count`
+ * counts installments.
  */
 export async function findCardReceivables(db: Sql, storeId: string, from: string, to: string): Promise<CardReceivableRow[]> {
   return db.query(
     `WITH card AS (
        SELECT s.payment_method AS source,
               ${localDate('COALESCE(s.paid_at, s.sale_date)')}
-                + CASE WHEN s.payment_method = 'debit_card' THEN st.card_debit_days ELSE st.card_credit_days END AS date,
+                + CASE WHEN s.payment_method = 'debit_card' THEN st.card_debit_days ELSE st.card_credit_days END
+                + 30 * (k - 1) AS date,
               ${CARD_FEE_PERCENT} AS fee_percent,
-              ${CARD_GROSS} AS gross
+              FLOOR(ROUND(${CARD_GROSS} * 100) / n) / 100
+                + CASE WHEN k = 1 THEN (ROUND(${CARD_GROSS} * 100) - FLOOR(ROUND(${CARD_GROSS} * 100) / n) * n) / 100 ELSE 0 END AS gross
          FROM sales s
          JOIN stores st ON st.id = s.store_id
          LEFT JOIN sale_integrations si ON si.sale_id = s.id
+         CROSS JOIN LATERAL (SELECT CASE WHEN s.payment_method = 'credit_card' THEN s.installments ELSE 1 END AS n) i
+         CROSS JOIN LATERAL generate_series(1, i.n) k
         WHERE s.store_id = $1 AND ${IS_CARD_SALE}
-          AND COALESCE(s.paid_at, s.sale_date) >= $2::date - 365 AND COALESCE(s.paid_at, s.sale_date) < $3::date + 2
+          AND COALESCE(s.paid_at, s.sale_date) >= $2::date - ${365 + 30 * (MAX_INSTALLMENTS - 1)}
+          AND COALESCE(s.paid_at, s.sale_date) < $3::date + 2
      )
      SELECT to_char(date, 'YYYY-MM-DD') AS date, source, COUNT(*)::int AS count, SUM(gross) AS gross,
             ROUND(SUM(gross) * MAX(fee_percent) / 100, 2) AS fee

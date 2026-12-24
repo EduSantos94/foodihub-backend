@@ -592,10 +592,66 @@ GET    /api/receivables?from=&to=                   # a receber por dia (padrão
 }
 ```
 
-- Ordenado por data e depois por origem. Cartão: uma linha por (dia, forma), `count` = vendas, com data entre `from` e `to`.
+- Ordenado por data e depois por origem. Cartão: uma linha por (dia, forma), `count` = parcelas (uma venda em 1x ou no
+  débito conta 1), com data entre `from` e `to`. Venda no crédito em N vezes vira N recebíveis: parcela k no dia do
+  pagamento + prazo do crédito + 30 × (k − 1), com o bruto dividido pela regra de centavos das parcelas (sobra na 1ª).
 - aiqfome: uma linha por semana já terminada **sem repasse registrado** cujo dia do repasse é até `to`, inclusive as
   atrasadas (antes de `from`), com `late: true` quando o dia já passou. `gross` = `net` = esperado, `fee` 0; semana com
   esperado ≤ 0 também aparece (mostra o que a loja deve).
+
+---
+
+## 🧾 Compras parceladas e contas a pagar
+
+Toda compra tem 1 ou mais **parcelas** (`purchase_installments`). `payment_status`, `paid_amount` e `payment_date` da
+compra **seguem as parcelas**: todas pagas → `paid` (`paid_amount` = soma, `payment_date` = maior `paid_at`); algumas →
+`partial`; nenhuma → `pending`.
+
+```http
+POST  /api/purchases                                   { ..., "installments": { "count": 12, "first_due_date": "2027-01-10", "total_amount": 1200.00 }, "payment_status": "paid" }
+GET   /api/purchases/:id                               # + "installments": [{ "id", "number", "due_date", "amount", "paid_at" }] por number
+GET   /api/purchases                                   # cada compra + "installments_count", "paid_installments"
+PUT   /api/purchases/:id                               { "payment_status": "paid", "payment_date": "2026-12-23" }  |  { "payment_status": "pending" }
+PATCH /api/purchases/:purchaseId/installments/:id      { "paid": true, "paid_at": "2026-12-23" }  |  { "paid": false }
+GET   /api/payables?month=YYYY-MM                      # admin/manager; ou ?overdue=true
+```
+
+- **`installments` no POST** (opcional): `count` inteiro 1–24; `first_due_date` (`DD/MM/AAAA` ou `YYYY-MM-DD`, padrão
+  `purchase_date`); `total_amount` ≥ 0 com até 2 casas (padrão: total dos itens; pode ser maior, ex. juros). Sem ele:
+  1 parcela = total dos itens, vencendo em `purchase_date`. Divisão: `floor(total em centavos / n)` em cada, a sobra na
+  **1ª**; vencimentos mês a mês a partir de `first_due_date`, no mesmo dia ou no último dia do mês (31/01 → 28/02 → 31/03).
+  `payment_status: "paid"` no POST cria todas as parcelas pagas na data da compra. Tudo numa transação com itens e estoque.
+- **PUT**: `payment_status` só aceita `paid` (paga as parcelas em aberto em `payment_date`, padrão hoje em Brasília; as
+  já pagas mantêm a data) ou `pending` (reabre todas); outro valor → 400. `paid_amount` enviado é ignorado.
+- **PATCH** de uma parcela (qualquer papel, como marcar a compra paga): `paid_at` padrão hoje em Brasília. Parcela de
+  outra loja ou inexistente → 404 `Installment not found`. Devolve a parcela `{ id, number, due_date, amount, paid_at }`.
+- A importação do histórico de compras cria 1 parcela por compra (paga quando a compra está paga).
+
+**Contas a pagar** (`GET /api/payables`):
+
+```json
+{
+  "month": "2026-12", "overdue": false,
+  "summary": {
+    "overdue": { "total": 50.00, "count": 1 },
+    "months": [{ "month": "2026-12", "total": 183.42, "open": 100.00, "paid": 83.42, "count": 2 }]
+  },
+  "items": [{
+    "id": "uuid", "purchase_id": "uuid", "purchase_label": "C-12", "supplier_name": "Distribuidora",
+    "number": 3, "count": 12, "due_date": "2026-12-10", "amount": 100.00, "paid_at": null, "status": "overdue"
+  }]
+}
+```
+
+- `summary.overdue`: parcelas em aberto vencidas antes de hoje (Brasília). `summary.months`: os **12 meses a partir do
+  mês atual**, por `due_date`, sempre os 12 (zerados quando vazios).
+- `items`: parcelas do `month` pedido (padrão o mês atual) ou, com `overdue=true`, todas as atrasadas; ordem `due_date`,
+  `supplier_name`, `id`. `purchase_label` = número do pedido ou `#` + 8 primeiros caracteres do id. `status`: `paid`,
+  `open` ou `overdue` (em aberto e vencida). `month` inválido → 400 `month must be YYYY-MM`.
+
+**Venda parcelada:** `POST /api/sales` aceita `installments` (inteiro 1–24, padrão 1); acima de 1 só com
+`payment_method: "credit_card"` (400 `installments above 1 are only for credit card`). As respostas de venda trazem
+`installments`. Trocar a forma de pagamento para outra que não crédito (`PUT /api/sales/:id`) volta para 1.
 
 ---
 

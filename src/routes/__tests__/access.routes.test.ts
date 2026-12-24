@@ -16,6 +16,7 @@ import { saleRoutes } from '../sale.routes.js';
 import { withdrawalRoutes } from '../withdrawal.routes.js';
 import { receivableRoutes } from '../receivables.routes.js';
 import { fixedCostRoutes } from '../fixedCost.routes.js';
+import { payableRoutes } from '../payable.routes.js';
 
 // Reads the middleware chain of each route, so a route that loses its guard fails here
 type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: { name: string; handle: Function }[] } };
@@ -190,6 +191,27 @@ describe('route guards', () => {
     expect(routes.sort()).toEqual(
       ['get /', 'get /aiqfome-weeks', 'post /aiqfome-payouts', 'put /aiqfome-payouts/:id', 'delete /aiqfome-payouts/:id'].sort()
     );
+  });
+
+  it('purchases: marking an installment paid needs login only, like marking the purchase paid', () => {
+    expect((purchaseRoutes as any).stack[0].name).toBe('authenticateToken');
+    expect(routeInfo(purchaseRoutes, 'patch', '/:purchaseId/installments/:id').length).toBe(1);
+    expect(routeInfo(purchaseRoutes, 'put', '/:id').length).toBe(1);
+  });
+
+  it('payables (contas a pagar): everything needs login and admin/manager', () => {
+    const [first, second] = (payableRoutes as any).stack;
+    expect(first.name).toBe('authenticateToken');
+    expect(second.route).toBeUndefined(); // router-level role check, before any route
+    const allowed = (role: string) => {
+      const next = vi.fn();
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+      second.handle({ user: { role } }, res, next);
+      return next.mock.calls.length === 1;
+    };
+    expect([allowed('admin'), allowed('manager'), allowed('staff')]).toEqual([true, true, false]);
+    const routes = ((payableRoutes as any).stack as Layer[]).filter((l) => l.route).map((l) => `${Object.keys(l.route!.methods)[0]} ${l.route!.path}`);
+    expect(routes).toEqual(['get /']);
   });
 
   it('fixed costs: everything needs login and admin/manager', () => {

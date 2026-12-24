@@ -49,6 +49,9 @@ describe('PurchaseService', () => {
       findSupplierNames: vi.fn().mockResolvedValue(new Map()),
       updatePurchase: vi.fn(),
       deletePurchaseAndRevertStock: vi.fn(),
+      findInstallments: vi.fn().mockResolvedValue([{ id: 'inst-1', number: 1, due_date: '2026-01-15', amount: '55.00', paid_at: null }]),
+      countInstallments: vi.fn().mockResolvedValue(new Map([[mockPurchaseId, { count: 3, paid: 1 }]])),
+      setInstallmentsPaid: vi.fn().mockResolvedValue(1),
     };
   });
 
@@ -72,11 +75,50 @@ describe('PurchaseService', () => {
           store_id: mockStoreId,
           supplier_id: mockSupplierId,
           total_amount: 55,
-          paid_amount: 0,
-          payment_status: 'pending',
         }),
-        [expect.objectContaining({ supply_id: 'supply-1', quantity: 10, unit_price: 5.5, total_price: 55 })]
+        [expect.objectContaining({ supply_id: 'supply-1', quantity: 10, unit_price: 5.5, total_price: 55 })],
+        [{ number: 1, due_date: '2026-01-15', amount: 55, paid_at: null }]
       );
+      expect(result.installments).toEqual([{ id: 'inst-1', number: 1, due_date: '2026-01-15', amount: 55, paid_at: null }]);
+    });
+
+    it('splits into monthly installments with the total to pay, all paid when the purchase is born paid', async () => {
+      mockQueries.findPurchaseById.mockResolvedValue(mockPurchase);
+      (service as any).queries = mockQueries;
+
+      await service.createPurchase(mockStoreId, {
+        supplier_id: mockSupplierId,
+        purchase_date: '2026-01-15',
+        payment_status: 'paid',
+        items: [{ supply_id: 'supply-1', quantity: 10, unit_price: 5.5 }],
+        installments: { count: 3, first_due_date: '31/01/2026', total_amount: 100 },
+      });
+
+      expect(mockQueries.createPurchaseWithItems.mock.calls[0][2]).toEqual([
+        { number: 1, due_date: '2026-01-31', amount: 33.34, paid_at: '2026-01-15' },
+        { number: 2, due_date: '2026-02-28', amount: 33.33, paid_at: '2026-01-15' },
+        { number: 3, due_date: '2026-03-31', amount: 33.33, paid_at: '2026-01-15' },
+      ]);
+    });
+
+    it.each([
+      [{ count: 0, first_due_date: '2026-02-01' }, 'installments.count must be a whole number from 1 to 24'],
+      [{ count: 25, first_due_date: '2026-02-01' }, 'installments.count must be a whole number from 1 to 24'],
+      [{ count: 2.5, first_due_date: '2026-02-01' }, 'installments.count must be a whole number from 1 to 24'],
+      [{ count: 2, first_due_date: 'amanhã' }, 'installments.first_due_date must be a date'],
+      [{ count: 2, first_due_date: '2026-02-01', total_amount: -1 }, 'installments.total_amount must be a number'],
+      [{ count: 2, first_due_date: '2026-02-01', total_amount: 10.005 }, 'installments.total_amount must be a number'],
+    ])('rejects invalid installments %j', async (installments, message) => {
+      (service as any).queries = mockQueries;
+      await expect(
+        service.createPurchase(mockStoreId, {
+          supplier_id: mockSupplierId,
+          purchase_date: '2026-01-15',
+          items: [{ supply_id: 'supply-1', quantity: 1, unit_price: 1 }],
+          installments: installments as any,
+        })
+      ).rejects.toThrow(message);
+      expect(mockQueries.createPurchaseWithItems).not.toHaveBeenCalled();
     });
 
     it('should throw if no items provided', async () => {
@@ -106,7 +148,8 @@ describe('PurchaseService', () => {
 
       expect(mockQueries.createPurchaseWithItems).toHaveBeenCalledWith(
         expect.objectContaining({ total_amount: 150 }),
-        expect.any(Array)
+        expect.any(Array),
+        [expect.objectContaining({ amount: 150 })]
       );
     });
 
@@ -210,6 +253,7 @@ describe('PurchaseService', () => {
       const result = await service.listPurchases(mockStoreId, { page: 1, limit: 10 });
 
       expect(result.data).toHaveLength(1);
+      expect(result.data[0]).toMatchObject({ installments_count: 3, paid_installments: 1 });
       expect(result.pagination.total).toBe(1);
     });
 
@@ -239,6 +283,22 @@ describe('PurchaseService', () => {
 
       expect(result.payment_status).toBe('paid');
       expect(result.paid_amount).toBe(55);
+      // paid_amount from the body is ignored; paying pays every open installment
+      expect(mockQueries.updatePurchase.mock.calls[0][2]).not.toHaveProperty('paid_amount');
+      expect(mockQueries.setInstallmentsPaid).toHaveBeenCalledWith(mockStoreId, mockPurchaseId, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+    });
+
+    it('pays on payment_date, reopens on pending, and rejects statuses that do not follow the installments', async () => {
+      mockQueries.findPurchaseById.mockResolvedValue(mockPurchase);
+      (service as any).queries = mockQueries;
+
+      await service.updatePurchase(mockPurchaseId, mockStoreId, { payment_status: 'paid', payment_date: '2026-01-20' });
+      expect(mockQueries.setInstallmentsPaid).toHaveBeenLastCalledWith(mockStoreId, mockPurchaseId, '2026-01-20');
+      await service.updatePurchase(mockPurchaseId, mockStoreId, { payment_status: 'pending' });
+      expect(mockQueries.setInstallmentsPaid).toHaveBeenLastCalledWith(mockStoreId, mockPurchaseId, null);
+      await service.updatePurchase(mockPurchaseId, mockStoreId, { notes: 'x' });
+      expect(mockQueries.setInstallmentsPaid).toHaveBeenCalledTimes(2);
+      await expect(service.updatePurchase(mockPurchaseId, mockStoreId, { payment_status: 'partial' })).rejects.toThrow('payment_status must be paid or pending');
     });
 
     it('should throw if purchase not found on update', async () => {
@@ -248,6 +308,34 @@ describe('PurchaseService', () => {
       await expect(
         service.updatePurchase(mockPurchaseId, mockStoreId, { payment_status: 'paid' })
       ).rejects.toThrow('Purchase not found');
+    });
+  });
+
+  describe('updateInstallment', () => {
+    const pid = '11111111-1111-4111-8111-111111111111';
+    const iid = '22222222-2222-4222-8222-222222222222';
+
+    it('pays one installment (default today) or opens it again', async () => {
+      mockQueries.findInstallments.mockResolvedValue([{ id: iid, number: 1, due_date: '2026-01-15', amount: '10.00', paid_at: '2026-01-16' }]);
+      (service as any).queries = mockQueries;
+
+      const r = await service.updateInstallment(pid, iid, mockStoreId, { paid: true, paid_at: '16/01/2026' });
+      expect(mockQueries.setInstallmentsPaid).toHaveBeenLastCalledWith(mockStoreId, pid, '2026-01-16', iid);
+      expect(r).toEqual({ id: iid, number: 1, due_date: '2026-01-15', amount: 10, paid_at: '2026-01-16' });
+
+      await service.updateInstallment(pid, iid, mockStoreId, { paid: true });
+      expect(mockQueries.setInstallmentsPaid.mock.lastCall[2]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      await service.updateInstallment(pid, iid, mockStoreId, { paid: false, paid_at: '2026-01-16' });
+      expect(mockQueries.setInstallmentsPaid).toHaveBeenLastCalledWith(mockStoreId, pid, null, iid);
+    });
+
+    it('answers not found for another store or a bad id, and validates the body', async () => {
+      (service as any).queries = mockQueries;
+      mockQueries.setInstallmentsPaid.mockResolvedValue(0);
+      await expect(service.updateInstallment(pid, iid, mockStoreId, { paid: true })).rejects.toThrow('Installment not found');
+      await expect(service.updateInstallment(pid, 'x', mockStoreId, { paid: true })).rejects.toThrow('Installment not found');
+      await expect(service.updateInstallment(pid, iid, mockStoreId, {} as any)).rejects.toThrow('paid must be true or false');
+      await expect(service.updateInstallment(pid, iid, mockStoreId, { paid: true, paid_at: 'ontem' })).rejects.toThrow('paid_at must be a date');
     });
   });
 

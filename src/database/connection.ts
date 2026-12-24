@@ -1,6 +1,7 @@
 import '../utils/utcTimezone.js';
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
+import { dbConnectionOptions } from './dbOptions.js';
 import { StoreModel } from './models/StoreModel.js';
 import { UserModel } from './models/UserModel.js';
 import { AuditLogModel } from './models/AuditLogModel.js';
@@ -35,11 +36,7 @@ export async function createDataSource() {
 
   AppDataSource = new DataSource({
     type: 'postgres',
-    host: process.env.DB_HOST || 'postgres',
-    port: parseInt(process.env.DB_PORT || '5432'),
-    username: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD || 'postgres',
-    database: process.env.DB_NAME || 'foodihub',
+    ...dbConnectionOptions('postgres'),
     synchronize: false,
     logging: process.env.NODE_ENV === 'development',
     entities: [StoreModel, UserModel, AuditLogModel, ProductModel, ProductSizeModel, ProductSupplyModel, ProductPriceTierModel, CategoryModel, CustomerModel, SupplierModel, ImageModel, SupplyModel, PurchaseModel, PurchaseItemModel, PurchaseInstallmentModel, SaleModel, SaleItemModel, SaleIntegrationModel, IntegrationModel, WebhookModel, WebhookEventModel, OwnerWithdrawalModel, MarketplacePayoutModel, FixedCostModel],
